@@ -1,4 +1,4 @@
-var CACHE_NAME = 'bridge6-native-v18';
+var CACHE_NAME = 'bridge6-native-v19';
 var ASSETS = [
   './',
   './index.html',

@@ -288,12 +288,11 @@
     var lastErr = '';
     var doneCount = 0;
     var nextIdx = 0;
-    var concurrency = Math.min(3, total);
+    var concurrency = Math.min(2, total);
 
-    // Langsung kosongkan input & tampilkan status instan tanpa menunggu loading
+    // Respon UI instan tanpa decode gambar besar di main thread
     inputEl.value = '';
-    showLocalPreview(mode, files[0]);
-    setStatus(statusId, total + ' foto langsung terkirim (sinkronisasi latar belakang).');
+    setStatus(statusId, total + ' foto langsung dikirim di latar belakang.');
 
     function finishOne() {
       doneCount++;
@@ -325,9 +324,11 @@
         });
     }
 
-    for (var w = 0; w < concurrency; w++) {
-      runWorker();
-    }
+    setTimeout(function () {
+      for (var w = 0; w < concurrency; w++) {
+        runWorker();
+      }
+    }, 0);
   }
 
   function updateBulkControls() {
