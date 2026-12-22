@@ -225,48 +225,6 @@
     return String(name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
   }
 
-  function createThumbnailBlob(file, maxDim, quality, callback) {
-    if (!file || !file.type || file.type.indexOf('image/') !== 0 || !window.URL || !URL.createObjectURL) {
-      callback(null);
-      return;
-    }
-    var objUrl = URL.createObjectURL(file);
-    var img = new Image();
-    img.onload = function () {
-      try {
-        var w = img.naturalWidth || img.width || 0;
-        var h = img.naturalHeight || img.height || 0;
-        URL.revokeObjectURL(objUrl);
-        if (!w || !h) {
-          callback(null);
-          return;
-        }
-        var scale = Math.min(1, maxDim / Math.max(w, h));
-        var tw = Math.max(1, Math.round(w * scale));
-        var th = Math.max(1, Math.round(h * scale));
-        var canvas = document.createElement('canvas');
-        canvas.width = tw;
-        canvas.height = th;
-        var ctx = canvas.getContext('2d');
-        ctx.drawImage(img, 0, 0, tw, th);
-        if (canvas.toBlob) {
-          canvas.toBlob(function (blob) {
-            callback(blob || null);
-          }, 'image/jpeg', quality);
-        } else {
-          callback(null);
-        }
-      } catch (e) {
-        callback(null);
-      }
-    };
-    img.onerror = function () {
-      URL.revokeObjectURL(objUrl);
-      callback(null);
-    };
-    img.src = objUrl;
-  }
-
   function uploadSingleFile(file) {
     if (file.size > MAX_UPLOAD_BYTES) {
       return Promise.reject(new Error(file.name + ' melebihi 8 MB.'));
@@ -275,8 +233,8 @@
     var mimeType = file.type || 'application/octet-stream';
     var storagePath = Date.now() + '_' + Math.floor(Math.random() * 10000) + '_' + sanitizeFileName(origName);
 
-    // 1. Kirim file asli LANGSUNG tanpa menunggu proses thumbnail
-    var uploadOriginal = fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET_NAME + '/' + encodeURIComponent(storagePath), {
+    // Kirim 100% file asli apa adanya tanpa canvas / kompresi ulang
+    return fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET_NAME + '/' + encodeURIComponent(storagePath), {
       method: 'POST',
       headers: sbHeaders({
         'Content-Type': mimeType,
@@ -289,24 +247,6 @@
           throw new Error(t || ('HTTP ' + res.status));
         });
       }
-    });
-
-    // 2. Buat & unggah thumbnail kecil di latar belakang (tidak menghambat upload)
-    createThumbnailBlob(file, 320, 0.72, function (thumbBlob) {
-      if (!thumbBlob) {
-        return;
-      }
-      fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET_NAME + '/thumbs/' + encodeURIComponent(storagePath), {
-        method: 'POST',
-        headers: sbHeaders({
-          'Content-Type': 'image/jpeg',
-          'x-upsert': 'true'
-        }),
-        body: thumbBlob
-      }).catch(function () {});
-    });
-
-    return uploadOriginal.then(function () {
       return sbRest(TABLE_NAME, {
         method: 'POST',
         headers: {
@@ -449,12 +389,11 @@
       var caption = escapeHtml(item.caption || '');
       var checked = state.selected[item.id] ? ' checked' : '';
       var fileUrl = getPublicUrl(item.storage_path);
-      var thumbUrl = getPublicUrl('thumbs/' + item.storage_path);
       var isImage = item.mime_type && item.mime_type.indexOf('image/') === 0;
       var thumbHtml;
 
       if (isImage && isSafeHttpsUrl(fileUrl)) {
-        thumbHtml = '<img class="thumb-img" src="' + escapeHtml(thumbUrl) + '" data-fallback="' + escapeHtml(fileUrl) + '" onerror="if(this.getAttribute(\'data-fallback\')){var f=this.getAttribute(\'data-fallback\');this.removeAttribute(\'data-fallback\');this.src=f;}" alt="' + name + '">';
+        thumbHtml = '<img class="thumb-img" src="' + escapeHtml(fileUrl) + '" alt="' + name + '">';
       } else {
         thumbHtml = '<div class="thumb-placeholder"><div>' + escapeHtml(item.mime_type || 'Berkas') + '</div></div>';
       }
