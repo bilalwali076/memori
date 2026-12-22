@@ -184,12 +184,10 @@
       });
   }
 
-  function handleFilePick(mode, file) {
-    var statusId = mode === 'camera' ? 'camera-status' : 'upload-status';
+  function showLocalPreview(mode, file) {
     var wrap = $(mode === 'camera' ? 'camera-preview-wrap' : 'upload-preview-wrap');
     var img = $(mode === 'camera' ? 'camera-preview-img' : 'upload-preview-img');
     var info = $(mode === 'camera' ? 'camera-file-info' : 'upload-file-info');
-    var btn = $(mode === 'camera' ? 'btn-camera-upload' : 'btn-file-upload');
 
     if (mode === 'camera' && state.cameraObjectUrl) {
       URL.revokeObjectURL(state.cameraObjectUrl);
@@ -200,35 +198,9 @@
       state.uploadObjectUrl = null;
     }
 
-    setStatus(statusId, '');
-
     if (!file) {
-      if (mode === 'camera') {
-        state.cameraFile = null;
-      } else {
-        state.uploadFile = null;
-      }
       wrap.className = 'preview-wrap hidden';
-      btn.disabled = true;
       return;
-    }
-
-    if (file.size > MAX_UPLOAD_BYTES) {
-      if (mode === 'camera') {
-        state.cameraFile = null;
-      } else {
-        state.uploadFile = null;
-      }
-      wrap.className = 'preview-wrap hidden';
-      btn.disabled = true;
-      setStatus(statusId, 'Ukuran file melebihi batas 8 MB (' + formatBytes(file.size) + ').');
-      return;
-    }
-
-    if (mode === 'camera') {
-      state.cameraFile = file;
-    } else {
-      state.uploadFile = file;
     }
 
     wrap.className = 'preview-wrap';
@@ -247,8 +219,6 @@
       img.removeAttribute('src');
       img.className = 'preview-img hidden';
     }
-
-    btn.disabled = false;
   }
 
   function sanitizeFileName(name) {
@@ -297,88 +267,117 @@
     img.src = objUrl;
   }
 
-  function submitUpload(mode) {
-    var file = mode === 'camera' ? state.cameraFile : state.uploadFile;
-    var captionEl = $(mode === 'camera' ? 'camera-caption' : 'upload-caption');
-    var btn = $(mode === 'camera' ? 'btn-camera-upload' : 'btn-file-upload');
-    var inputEl = $(mode === 'camera' ? 'camera-input' : 'upload-input');
-    var statusId = mode === 'camera' ? 'camera-status' : 'upload-status';
+  function uploadSingleFile(file) {
+    return new Promise(function (resolve, reject) {
+      if (file.size > MAX_UPLOAD_BYTES) {
+        reject(new Error(file.name + ' melebihi 8 MB.'));
+        return;
+      }
+      var origName = file.name || ('foto-' + Date.now() + '.jpg');
+      var mimeType = file.type || 'application/octet-stream';
+      var storagePath = Date.now() + '_' + Math.floor(Math.random() * 10000) + '_' + sanitizeFileName(origName);
 
-    if (!file) {
+      createThumbnailBlob(file, 320, 0.72, function (thumbBlob) {
+        var uploadOriginal = fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET_NAME + '/' + encodeURIComponent(storagePath), {
+          method: 'POST',
+          headers: sbHeaders({
+            'Content-Type': mimeType,
+            'x-upsert': 'false'
+          }),
+          body: file
+        }).then(function (res) {
+          if (!res.ok) {
+            return res.text().then(function (t) {
+              throw new Error(t || ('HTTP ' + res.status));
+            });
+          }
+        });
+
+        var uploadThumb = thumbBlob
+          ? fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET_NAME + '/thumbs/' + encodeURIComponent(storagePath), {
+              method: 'POST',
+              headers: sbHeaders({
+                'Content-Type': 'image/jpeg',
+                'x-upsert': 'true'
+              }),
+              body: thumbBlob
+            }).catch(function () {})
+          : Promise.resolve();
+
+        Promise.all([uploadOriginal, uploadThumb])
+          .then(function () {
+            return sbRest(TABLE_NAME, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Prefer': 'return=representation'
+              },
+              body: JSON.stringify({
+                name: origName,
+                mime_type: mimeType,
+                size: file.size,
+                caption: '',
+                storage_path: storagePath,
+                trashed: false
+              })
+            });
+          })
+          .then(resolve)
+          .catch(reject);
+      });
+    });
+  }
+
+  function autoUploadFiles(mode, fileList) {
+    var statusId = mode === 'camera' ? 'camera-status' : 'upload-status';
+    var inputEl = $(mode === 'camera' ? 'camera-input' : 'upload-input');
+    var files = [];
+    if (fileList && fileList.length) {
+      for (var i = 0; i < fileList.length; i++) {
+        files.push(fileList[i]);
+      }
+    }
+    if (!files.length) {
       return;
     }
     if (!isConfigured()) {
       setStatus(statusId, 'Isi SUPABASE_URL dan SUPABASE_ANON_KEY di app.js terlebih dahulu.');
       return;
     }
-    if (file.size > MAX_UPLOAD_BYTES) {
-      setStatus(statusId, 'Ukuran file melebihi 8 MB.');
-      return;
-    }
 
-    btn.disabled = true;
-    setStatus(statusId, 'Menyiapkan thumbnail & mengunggah...');
+    var total = files.length;
+    var okCount = 0;
+    var failCount = 0;
+    var lastErr = '';
+    var idx = 0;
 
-    var origName = file.name || ('foto-' + Date.now() + '.jpg');
-    var mimeType = file.type || 'application/octet-stream';
-    var storagePath = Date.now() + '_' + Math.floor(Math.random() * 10000) + '_' + sanitizeFileName(origName);
-
-    createThumbnailBlob(file, 320, 0.72, function (thumbBlob) {
-      var uploadOriginal = fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET_NAME + '/' + encodeURIComponent(storagePath), {
-        method: 'POST',
-        headers: sbHeaders({
-          'Content-Type': mimeType,
-          'x-upsert': 'false'
-        }),
-        body: file
-      }).then(function (res) {
-        if (!res.ok) {
-          return res.text().then(function (t) {
-            throw new Error(t || ('Upload storage gagal: HTTP ' + res.status));
-          });
+    function next() {
+      if (idx >= total) {
+        inputEl.value = '';
+        if (failCount === 0) {
+          setStatus(statusId, 'Berhasil mengunggah ' + okCount + ' foto!');
+        } else {
+          setStatus(statusId, 'Selesai: ' + okCount + ' berhasil, ' + failCount + ' gagal (' + lastErr + ').');
         }
-      });
-
-      var uploadThumb = thumbBlob
-        ? fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET_NAME + '/thumbs/' + encodeURIComponent(storagePath), {
-            method: 'POST',
-            headers: sbHeaders({
-              'Content-Type': 'image/jpeg',
-              'x-upsert': 'true'
-            }),
-            body: thumbBlob
-          }).catch(function () {})
-        : Promise.resolve();
-
-      Promise.all([uploadOriginal, uploadThumb])
+        return;
+      }
+      var f = files[idx];
+      idx++;
+      showLocalPreview(mode, f);
+      setStatus(statusId, 'Mengunggah ' + idx + '/' + total + '...');
+      uploadSingleFile(f)
         .then(function () {
-          return sbRest(TABLE_NAME, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Prefer': 'return=representation'
-            },
-            body: JSON.stringify({
-              name: origName,
-              mime_type: mimeType,
-              size: file.size,
-              caption: (captionEl.value || '').slice(0, 200),
-              storage_path: storagePath,
-              trashed: false
-            })
-          });
-        })
-        .then(function () {
-          setStatus(statusId, 'Berhasil diunggah (thumbnail ringan + file asli tersimpan).');
-          captionEl.value = '';
-          inputEl.value = '';
-          handleFilePick(mode, null);
+          okCount++;
+          next();
         })
         .catch(function (err) {
-          btn.disabled = false;
-          setStatus(statusId, err.message || 'Gagal mengunggah.');
+          failCount++;
+          lastErr = err && err.message ? err.message : 'Gagal';
+          next();
         });
-    });
+    }
+
+    next();
   }
 
   function updateBulkControls() {
@@ -599,21 +598,11 @@
     }
 
     $('camera-input').addEventListener('change', function () {
-      var file = this.files && this.files[0] ? this.files[0] : null;
-      handleFilePick('camera', file);
+      autoUploadFiles('camera', this.files);
     });
 
     $('upload-input').addEventListener('change', function () {
-      var file = this.files && this.files[0] ? this.files[0] : null;
-      handleFilePick('upload', file);
-    });
-
-    $('btn-camera-upload').addEventListener('click', function () {
-      submitUpload('camera');
-    });
-
-    $('btn-file-upload').addEventListener('click', function () {
-      submitUpload('upload');
+      autoUploadFiles('upload', this.files);
     });
 
     $('tab-active').addEventListener('click', function () {

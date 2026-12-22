@@ -66,8 +66,8 @@
         <section id="page-camera" class="page hidden">
           <div class="card">
             <h2 class="card-title">Kamera</h2>
-            <p class="muted-text">Ambil foto langsung dari kamera belakang (maks 8 MB).</p>
-            <label for="camera-input" class="btn btn-primary btn-block file-label">Buka Kamera</label>
+            <p class="muted-text">Jepret foto, langsung otomatis terunggah (maks 8 MB).</p>
+            <label for="camera-input" class="btn btn-primary btn-block file-label">Ambil Foto</label>
             <input id="camera-input" type="file" accept="image/*" capture="environment" class="hidden-input">
 
             <div id="camera-preview-wrap" class="preview-wrap hidden">
@@ -75,36 +75,24 @@
               <div id="camera-file-info" class="file-info"></div>
             </div>
 
-            <div class="form-group">
-              <label for="camera-caption">Keterangan (opsional)</label>
-              <input id="camera-caption" type="text" maxlength="200" placeholder="Tulis keterangan foto...">
-            </div>
-
             <div id="camera-status" class="status-msg hidden"></div>
-            <button id="btn-camera-upload" type="button" class="btn btn-primary btn-block" disabled>Unggah Foto</button>
           </div>
         </section>
 
         <!-- Halaman Upload -->
         <section id="page-upload" class="page hidden">
           <div class="card">
-            <h2 class="card-title">Upload File</h2>
-            <p class="muted-text">Pilih gambar atau berkas dari perangkat (maks 8 MB).</p>
-            <label for="upload-input" class="btn btn-secondary btn-block file-label">Pilih File</label>
-            <input id="upload-input" type="file" class="hidden-input">
+            <h2 class="card-title">Upload Foto</h2>
+            <p class="muted-text">Pilih 1 atau banyak foto sekaligus, langsung otomatis terunggah (maks 8 MB/file).</p>
+            <label for="upload-input" class="btn btn-primary btn-block file-label">Pilih Foto / File</label>
+            <input id="upload-input" type="file" accept="image/*" multiple class="hidden-input">
 
             <div id="upload-preview-wrap" class="preview-wrap hidden">
               <img id="upload-preview-img" class="preview-img hidden" alt="Preview upload">
               <div id="upload-file-info" class="file-info"></div>
             </div>
 
-            <div class="form-group">
-              <label for="upload-caption">Keterangan (opsional)</label>
-              <input id="upload-caption" type="text" maxlength="200" placeholder="Tulis keterangan file...">
-            </div>
-
             <div id="upload-status" class="status-msg hidden"></div>
-            <button id="btn-file-upload" type="button" class="btn btn-primary btn-block" disabled>Unggah File</button>
           </div>
         </section>
 
@@ -175,6 +163,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=14"></script>
 </body>
 </html>
