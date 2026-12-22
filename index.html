@@ -11,7 +11,7 @@
   <title>Bridge6 Chat &amp; Galeri</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=20">
+  <link rel="stylesheet" href="style.css?v=21">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -66,28 +66,37 @@
                 <span class="wa-attach-label">File / Dokumen</span>
               </label>
 
-              <label for="input-wa-cam-photo" class="wa-attach-item">
+              <button id="btn-attach-cam-front" type="button" class="wa-attach-item wa-attach-btn">
                 <span class="wa-attach-circle bg-pink">
                   <svg viewBox="0 0 24 24" class="attach-svg"><path d="M12 8.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
                 </span>
-                <span class="wa-attach-label">Kamera Foto</span>
-              </label>
+                <span class="wa-attach-label">Kamera Depan</span>
+              </button>
 
-              <label for="input-wa-cam-video" class="wa-attach-item">
+              <button id="btn-attach-cam-back" type="button" class="wa-attach-item wa-attach-btn">
+                <span class="wa-attach-circle bg-blue">
+                  <svg viewBox="0 0 24 24" class="attach-svg"><path d="M12 8.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
+                </span>
+                <span class="wa-attach-label">Kamera Belakang</span>
+              </button>
+
+              <button id="btn-attach-cam-vid" type="button" class="wa-attach-item wa-attach-btn">
                 <span class="wa-attach-circle bg-orange">
                   <svg viewBox="0 0 24 24" class="attach-svg"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg>
                 </span>
                 <span class="wa-attach-label">Rekam Video</span>
-              </label>
+              </button>
             </div>
           </div>
 
-          <!-- Hidden File Inputs -->
+          <!-- Hidden File Inputs (Galeri & Fallback Native Camera) -->
           <input id="input-wa-media" type="file" accept="image/*,video/*" multiple class="hidden-input">
           <input id="input-wa-hd" type="file" accept="image/*,video/*" multiple class="hidden-input">
           <input id="input-wa-doc" type="file" multiple class="hidden-input">
-          <input id="input-wa-cam-photo" type="file" accept="image/*" capture="environment" class="hidden-input">
-          <input id="input-wa-cam-video" type="file" accept="video/*" capture="environment" class="hidden-input">
+          <input id="input-wa-cam-front-photo" type="file" accept="image/*" capture="user" class="hidden-input">
+          <input id="input-wa-cam-back-photo" type="file" accept="image/*" capture="environment" class="hidden-input">
+          <input id="input-wa-cam-front-video" type="file" accept="video/*" capture="user" class="hidden-input">
+          <input id="input-wa-cam-back-video" type="file" accept="video/*" capture="environment" class="hidden-input">
 
           <!-- Bar Input Bawah Persis WhatsApp -->
           <div class="wa-input-bar">
@@ -99,9 +108,9 @@
               <div class="wa-pill-box">
                 <input id="chat-text-input" type="text" class="wa-text-input" placeholder="Ketik pesan..." autocomplete="off">
                 <button id="btn-bar-hd" type="button" class="wa-hd-chip" title="Mode kualitas foto/video">HD</button>
-                <label for="input-wa-media" class="wa-inline-cam" title="Pilih Foto atau Video">
+                <button id="btn-inline-cam" type="button" class="wa-inline-cam-btn" title="Buka Kamera Anti-Mirror">
                   <svg viewBox="0 0 24 24" class="svg-icon"><path d="M12 8.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
-                </label>
+                </button>
               </div>
 
               <button id="btn-wa-send-text" type="button" class="wa-send-btn" aria-label="Kirim">
@@ -166,9 +175,9 @@
           <div class="card">
             <h2 class="card-title">Mode Kirim Bridge6 (Ala WA)</h2>
             <p class="muted-text">
-              &bull; <strong>Foto/Video Standar:</strong> ukuran hemat &amp; cepat terkirim.<br>
-              &bull; <strong>Foto/Video HD:</strong> kualitas &amp; warna 100% asli utuh dengan tanda <strong>HD</strong>.<br>
-              &bull; <strong>File / Dokumen:</strong> kirim foto, video, PDF, ZIP, atau file apa pun sebagai dokumen asli (maks 50 MB/file).
+              &bull; <strong>Kamera Depan Anti-Mirror:</strong> foto &amp; video kamera depan langsung tidak mirror (hasil tetap sama seperti tampilan layar).<br>
+              &bull; <strong>Foto/Video Standar &amp; HD:</strong> pilih hemat kuota atau 100% asli dengan tanda <strong>HD</strong>.<br>
+              &bull; <strong>File / Dokumen:</strong> kirim berkas apa pun utuh (maks 50 MB/file).
             </p>
             <div class="quick-actions">
               <button type="button" class="btn btn-wa-green btn-block quick-btn" data-go="chat">Buka Ruang Chat WA</button>
@@ -195,13 +204,48 @@
       </nav>
     </div>
 
-    <!-- Layar Composer Preview Kirim Media ala WhatsApp (Pilih Standar / HD / File) -->
+    <!-- KAMERA LANGSUNG IN-APP ANTI-MIRROR (FOTO & VIDEO) -->
+    <div id="wa-livecam-modal" class="livecam-modal hidden" role="dialog" aria-modal="true">
+      <div class="livecam-top clearfix">
+        <button id="btn-livecam-close" type="button" class="wa-comp-close" aria-label="Tutup Kamera">&times;</button>
+        <div id="livecam-badge" class="livecam-badge">Kamera Depan &bull; Anti-Mirror</div>
+        <button id="btn-livecam-hd" type="button" class="wa-mode-pill livecam-hd-btn">HD</button>
+      </div>
+
+      <div class="livecam-stage">
+        <video id="livecam-video" class="livecam-video" autoplay muted playsinline webkit-playsinline></video>
+        <div id="livecam-timer" class="livecam-timer hidden">&#9679; 00:00</div>
+      </div>
+
+      <div class="livecam-bottom">
+        <div class="livecam-modes">
+          <button id="btn-cam-mode-photo" type="button" class="cam-mode-tab active">FOTO</button>
+          <button id="btn-cam-mode-video" type="button" class="cam-mode-tab">VIDEO</button>
+        </div>
+        <div class="livecam-controls">
+          <label for="input-wa-media" id="btn-livecam-gallery" class="livecam-side-btn" title="Pilih dari Galeri">
+            <svg viewBox="0 0 24 24" class="svg-icon"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
+          </label>
+
+          <button id="btn-livecam-shutter" type="button" class="livecam-shutter" aria-label="Ambil Foto atau Video">
+            <span id="livecam-shutter-inner" class="livecam-shutter-inner"></span>
+          </button>
+
+          <button id="btn-livecam-switch" type="button" class="livecam-side-btn" title="Ganti Kamera Depan / Belakang">
+            <svg viewBox="0 0 24 24" class="svg-icon"><path d="M20 4h-3.17L15 2H9L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm-5 11.5V13H9v2.5L5.5 12 9 8.5V11h6V8.5l3.5 3.5-3.5 3.5z"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Layar Composer Preview Kirim Media ala WhatsApp (Standar / HD / File / Anti-Mirror) -->
     <div id="wa-composer-modal" class="wa-composer hidden" role="dialog" aria-modal="true">
       <div class="wa-comp-top clearfix">
         <button id="btn-comp-cancel" type="button" class="wa-comp-close" aria-label="Batal">&times;</button>
         <div class="wa-comp-toggles">
+          <button id="btn-comp-unmirror" type="button" class="wa-mode-pill" title="Balik horizontal jika gambar/video mirror">&#8644; Balik</button>
           <button id="btn-comp-hd" type="button" class="wa-mode-pill">HD</button>
-          <button id="btn-comp-doc" type="button" class="wa-mode-pill">Kirim sbg File</button>
+          <button id="btn-comp-doc" type="button" class="wa-mode-pill">File</button>
         </div>
       </div>
 
@@ -257,6 +301,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20"></script>
+  <script src="app.js?v=21"></script>
 </body>
 </html>

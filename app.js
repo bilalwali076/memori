@@ -5,7 +5,7 @@
   var SUPABASE_ANON_KEY = 'sb_publishable_iCBPr_6ms6oSV1oVlxlISg_ip72-LcE';
   var BUCKET_NAME = 'bridge6';
   var TABLE_NAME = 'bridge6_files';
-  var MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB (foto HD, video, & dokumen)
+  var MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
   var STORAGE_LIMIT_BYTES = 1024 * 1024 * 1024;
   var TEXT_MARKER_PATH = 'text://msg';
 
@@ -22,7 +22,16 @@
     defaultHd: false,
     composerFiles: [],
     composerMode: 'std', // 'std' | 'hd' | 'doc'
+    composerUnmirrorVideo: false,
     composerObjUrl: null,
+    camStream: null,
+    camFacing: 'user', // 'user' (depan anti-mirror) | 'environment' (belakang)
+    camMode: 'photo',  // 'photo' | 'video'
+    camRecorder: null,
+    camChunks: [],
+    camRecording: false,
+    camTimerId: null,
+    camStartSec: 0,
     deferredPrompt: null
   };
 
@@ -55,6 +64,15 @@
 
   function isSafeMediaSrc(url) {
     return typeof url === 'string' && (/^https:\/\//i.test(url) || /^blob:/i.test(url));
+  }
+
+  function makeFile(blob, fileName, mimeType) {
+    try {
+      return new File([blob], fileName, { type: mimeType });
+    } catch (e) {
+      blob.name = fileName;
+      return blob;
+    }
   }
 
   function formatBytes(bytes) {
@@ -124,10 +142,18 @@
     return 'FILE';
   }
 
+  function isItemUnmirrored(item) {
+    var sp = String(item.storage_path || '');
+    return sp.indexOf('unmir_') === 0;
+  }
+
   function detectItemMode(item) {
     var sp = String(item.storage_path || '');
-    if (sp === TEXT_MARKER_PATH || item.mime_type === 'text/plain' && Number(item.size) === 0 && sp.indexOf('text://') === 0) {
+    if (sp === TEXT_MARKER_PATH || (item.mime_type === 'text/plain' && Number(item.size) === 0 && sp.indexOf('text://') === 0)) {
       return 'text';
+    }
+    if (sp.indexOf('unmir_') === 0) {
+      sp = sp.slice(6);
     }
     if (sp.indexOf('hd_') === 0) {
       return 'hd';
@@ -259,6 +285,321 @@
     }
   }
 
+  /* ==================== KAMERA LANGSUNG IN-APP ANTI-MIRROR ==================== */
+
+  function isAndroidDevice() {
+    return /Android/i.test(navigator.userAgent || '');
+  }
+
+  function hasGetUserMedia() {
+    return !!(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
+  }
+
+  function getSupportedVideoRecorderMime() {
+    if (typeof MediaRecorder === 'undefined') {
+      return '';
+    }
+    var candidates = [
+      'video/mp4;codecs=avc1,mp4a.40.2',
+      'video/mp4;codecs=avc1',
+      'video/mp4',
+      'video/webm;codecs=h264',
+      'video/webm;codecs=vp8,opus',
+      'video/webm'
+    ];
+    for (var i = 0; i < candidates.length; i++) {
+      try {
+        if (!MediaRecorder.isTypeSupported || MediaRecorder.isTypeSupported(candidates[i])) {
+          return candidates[i];
+        }
+      } catch (e) {}
+    }
+    return '';
+  }
+
+  function stopLiveCamStream() {
+    if (state.camTimerId) {
+      clearInterval(state.camTimerId);
+      state.camTimerId = null;
+    }
+    state.camRecording = false;
+    state.camRecorder = null;
+    $('livecam-timer').className = 'livecam-timer hidden';
+
+    var vid = $('livecam-video');
+    if (vid) {
+      try { vid.pause(); } catch (e) {}
+      try { vid.srcObject = null; } catch (e2) {}
+      vid.removeAttribute('src');
+    }
+    if (state.camStream) {
+      try {
+        var tracks = state.camStream.getTracks();
+        for (var i = 0; i < tracks.length; i++) {
+          tracks[i].stop();
+        }
+      } catch (e3) {}
+      state.camStream = null;
+    }
+  }
+
+  function closeLiveCam() {
+    stopLiveCamStream();
+    $('wa-livecam-modal').className = 'livecam-modal hidden';
+  }
+
+  function triggerNativeCameraFallback(facing, mode) {
+    closeLiveCam();
+    if (mode === 'video') {
+      $(facing === 'user' ? 'input-wa-cam-front-video' : 'input-wa-cam-back-video').click();
+    } else {
+      $(facing === 'user' ? 'input-wa-cam-front-photo' : 'input-wa-cam-back-photo').click();
+    }
+  }
+
+  function updateLiveCamUi() {
+    var badge = $('livecam-badge');
+    badge.textContent = state.camFacing === 'user'
+      ? 'Kamera Depan \u2022 Anti-Mirror'
+      : 'Kamera Belakang';
+
+    var hdBtn = $('btn-livecam-hd');
+    hdBtn.className = state.defaultHd ? 'wa-mode-pill livecam-hd-btn active' : 'wa-mode-pill livecam-hd-btn';
+    hdBtn.textContent = state.defaultHd ? 'HD \u2713' : 'HD';
+
+    $('btn-cam-mode-photo').className = state.camMode === 'photo' ? 'cam-mode-tab active' : 'cam-mode-tab';
+    $('btn-cam-mode-video').className = state.camMode === 'video' ? 'cam-mode-tab active' : 'cam-mode-tab';
+
+    var inner = $('livecam-shutter-inner');
+    if (state.camMode === 'photo') {
+      inner.className = 'livecam-shutter-inner';
+    } else {
+      inner.className = state.camRecording ? 'livecam-shutter-inner video-rec' : 'livecam-shutter-inner video-ready';
+    }
+  }
+
+  function startLiveCamStream() {
+    stopLiveCamStream();
+    updateLiveCamUi();
+
+    if (!hasGetUserMedia()) {
+      triggerNativeCameraFallback(state.camFacing, state.camMode);
+      return;
+    }
+
+    if (state.camMode === 'video' && !getSupportedVideoRecorderMime()) {
+      // Contoh: iPhone 6 iOS 12 belum mendukung MediaRecorder -> langsung gunakan perekam video iOS (hasil asli iOS sudah non-mirror)
+      triggerNativeCameraFallback(state.camFacing, 'video');
+      return;
+    }
+
+    var wantAudio = state.camMode === 'video';
+    var primaryConstraints = {
+      video: {
+        facingMode: state.camFacing,
+        width: { ideal: 1920 },
+        height: { ideal: 1080 }
+      },
+      audio: wantAudio
+    };
+
+    function attachStream(stream) {
+      state.camStream = stream;
+      var vid = $('livecam-video');
+      try {
+        vid.srcObject = stream;
+      } catch (e) {
+        vid.src = URL.createObjectURL(stream);
+      }
+      var playPromise = vid.play();
+      if (playPromise && playPromise.catch) {
+        playPromise.catch(function () {});
+      }
+    }
+
+    navigator.mediaDevices.getUserMedia(primaryConstraints)
+      .then(attachStream)
+      .catch(function () {
+        // Fallback tanpa ideal resolution / tanpa audio jika izin mikrofon ditolak
+        navigator.mediaDevices.getUserMedia({
+          video: { facingMode: state.camFacing },
+          audio: false
+        })
+          .then(attachStream)
+          .catch(function () {
+            triggerNativeCameraFallback(state.camFacing, state.camMode);
+          });
+      });
+  }
+
+  function openLiveCam(facing, mode) {
+    closeAttachMenu();
+    state.camFacing = facing || 'user';
+    state.camMode = mode || 'photo';
+
+    if (!hasGetUserMedia() || (state.camMode === 'video' && !getSupportedVideoRecorderMime())) {
+      triggerNativeCameraFallback(state.camFacing, state.camMode);
+      return;
+    }
+
+    $('wa-livecam-modal').className = 'livecam-modal';
+    startLiveCamStream();
+  }
+
+  function captureLivePhoto() {
+    var vid = $('livecam-video');
+    var w = vid.videoWidth || 0;
+    var h = vid.videoHeight || 0;
+    if (!w || !h) {
+      return;
+    }
+    var canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    var ctx = canvas.getContext('2d');
+    // Gambar langsung dari sensor tanpa flip mirror (100% sesuai tampilan layar Anti-Mirror!)
+    ctx.drawImage(vid, 0, 0, w, h);
+
+    var fileName = (state.camFacing === 'user' ? 'kamera-depan-' : 'kamera-belakang-') + Date.now() + '.jpg';
+
+    function finishBlob(blob) {
+      if (!blob) {
+        return;
+      }
+      var photoFile = makeFile(blob, fileName, 'image/jpeg');
+      closeLiveCam();
+      openComposer([photoFile], state.defaultHd ? 'hd' : 'std', false);
+    }
+
+    if (canvas.toBlob) {
+      canvas.toBlob(function (b) {
+        finishBlob(b);
+      }, 'image/jpeg', 0.95);
+    } else {
+      finishBlob(dataUrlToBlob(canvas.toDataURL('image/jpeg', 0.95)));
+    }
+  }
+
+  function toggleLiveVideoRecord() {
+    if (!state.camStream) {
+      return;
+    }
+    if (state.camRecording && state.camRecorder) {
+      try {
+        state.camRecorder.stop();
+      } catch (e) {
+        closeLiveCam();
+      }
+      return;
+    }
+
+    var recMime = getSupportedVideoRecorderMime();
+    if (!recMime) {
+      triggerNativeCameraFallback(state.camFacing, 'video');
+      return;
+    }
+
+    state.camChunks = [];
+    var recorder;
+    try {
+      recorder = new MediaRecorder(state.camStream, { mimeType: recMime });
+    } catch (e1) {
+      try {
+        recorder = new MediaRecorder(state.camStream);
+      } catch (e2) {
+        triggerNativeCameraFallback(state.camFacing, 'video');
+        return;
+      }
+    }
+
+    state.camRecorder = recorder;
+    state.camRecording = true;
+    state.camStartSec = Math.floor(Date.now() / 1000);
+    updateLiveCamUi();
+
+    var timerEl = $('livecam-timer');
+    timerEl.textContent = '\u25CF 00:00';
+    timerEl.className = 'livecam-timer';
+    state.camTimerId = setInterval(function () {
+      var elapsed = Math.max(0, Math.floor(Date.now() / 1000) - state.camStartSec);
+      var mm = pad2(Math.floor(elapsed / 60));
+      var ss = pad2(elapsed % 60);
+      timerEl.textContent = '\u25CF ' + mm + ':' + ss;
+    }, 500);
+
+    recorder.ondataavailable = function (evt) {
+      if (evt.data && evt.data.size > 0) {
+        state.camChunks.push(evt.data);
+      }
+    };
+
+    recorder.onstop = function () {
+      var actualMime = (recorder.mimeType || recMime || 'video/mp4').split(';')[0];
+      var ext = actualMime.indexOf('webm') !== -1 ? '.webm' : '.mp4';
+      var blob = new Blob(state.camChunks, { type: actualMime });
+      var vName = (state.camFacing === 'user' ? 'video-depan-' : 'video-belakang-') + Date.now() + ext;
+      var videoFile = makeFile(blob, vName, actualMime);
+      state.camChunks = [];
+      closeLiveCam();
+      // Stream dari getUserMedia sudah 100% non-mirror seperti viewfinder!
+      openComposer([videoFile], state.defaultHd ? 'hd' : 'std', false);
+    };
+
+    recorder.start(1000);
+  }
+
+  /* ==================== HELPER BALIK HORIZONTAL (ANTI-MIRROR FOTO & VIDEO) ==================== */
+
+  function flipImageFileHorizontally(file, callback) {
+    if (!file || !window.URL || !URL.createObjectURL) {
+      callback(file);
+      return;
+    }
+    var objUrl = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      try {
+        var w = img.naturalWidth || img.width || 0;
+        var h = img.naturalHeight || img.height || 0;
+        URL.revokeObjectURL(objUrl);
+        if (!w || !h) {
+          callback(file);
+          return;
+        }
+        var canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        var ctx = canvas.getContext('2d');
+        ctx.translate(w, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(img, 0, 0, w, h);
+
+        var outMime = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+        var origName = file.name || ('foto-' + Date.now() + '.jpg');
+
+        if (canvas.toBlob) {
+          canvas.toBlob(function (blob) {
+            if (blob) {
+              callback(makeFile(blob, origName, outMime));
+            } else {
+              callback(file);
+            }
+          }, outMime, 0.95);
+        } else {
+          var dBlob = dataUrlToBlob(canvas.toDataURL(outMime, 0.95));
+          callback(makeFile(dBlob, origName, outMime));
+        }
+      } catch (e) {
+        callback(file);
+      }
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(objUrl);
+      callback(file);
+    };
+    img.src = objUrl;
+  }
+
   /* ==================== RUANG CHAT ALA WHATSAPP ==================== */
 
   function isNearBottom() {
@@ -292,7 +633,7 @@
       .then(function (rows) {
         state.chatLoading = false;
         var list = (rows || []).slice();
-        list.reverse(); // Urutan kronologis WA: lama di atas, terbaru di bawah
+        list.reverse();
         var sig = computeSignature(list);
         var wasNearBottom = isNearBottom();
         state.chatItems = list;
@@ -316,6 +657,7 @@
   function buildBubbleHtml(item, isPending) {
     var id = escapeHtml(item.id);
     var mode = isPending ? item.mode : detectItemMode(item);
+    var unmir = isPending ? !!item.unmirrorVideo : isItemUnmirrored(item);
     var mime = String(item.mime_type || '');
     var isImg = mime.indexOf('image/') === 0;
     var isVid = mime.indexOf('video/') === 0;
@@ -328,7 +670,6 @@
       ? (mediaUrl + '?download=' + encodeURIComponent(item.name || 'bridge6-file'))
       : '';
 
-    // 1. Pesan Teks Murni
     if (mode === 'text') {
       return (
         '<div class="wa-row" id="bubble-' + id + '">' +
@@ -350,7 +691,6 @@
 
     var innerMedia = '';
 
-    // 2. Mode File / Dokumen (atau file non-foto/video)
     if (mode === 'doc' || (!isImg && !isVid)) {
       var ext = escapeHtml(getFileExt(item.name, mime));
       innerMedia =
@@ -363,7 +703,6 @@
           (dlUrl ? '<a class="wa-doc-dl" href="' + escapeHtml(dlUrl) + '" download="' + name + '" onclick="event.stopPropagation();" title="Unduh">&#8595;</a>' : '') +
         '</div>';
     } else if (isImg && isSafeMediaSrc(mediaUrl)) {
-      // 3. Mode Foto (Standar atau HD)
       var imgBadges = mode === 'hd' ? '<div class="wa-badge-overlay"><span class="wa-hd-tag">HD</span></div>' : '';
       innerMedia =
         '<div class="wa-media-box" data-chat-action="preview" data-id="' + id + '">' +
@@ -371,17 +710,17 @@
           '<img class="wa-bubble-img" src="' + escapeHtml(mediaUrl) + '" alt="' + name + '">' +
         '</div>';
     } else if (isVid && isSafeMediaSrc(mediaUrl)) {
-      // 4. Mode Video (Standar atau HD)
       var vidBadges =
         '<div class="wa-badge-overlay">' +
           (mode === 'hd' ? '<span class="wa-hd-tag">HD</span>' : '') +
           '<span class="wa-type-tag">&#9654; VIDEO</span>' +
         '</div>';
       var playType = (mime === 'video/quicktime' || mime === 'video/mp4') ? 'video/mp4' : mime;
+      var vidClass = unmir ? 'wa-bubble-video unmirrored-media' : 'wa-bubble-video';
       innerMedia =
         '<div class="wa-media-box">' +
           vidBadges +
-          '<video class="wa-bubble-video" controls playsinline webkit-playsinline preload="metadata">' +
+          '<video class="' + vidClass + '" controls playsinline webkit-playsinline preload="metadata">' +
             '<source src="' + escapeHtml(mediaUrl) + '" type="' + escapeHtml(playType) + '">' +
             '<source src="' + escapeHtml(mediaUrl) + '">' +
           '</video>' +
@@ -428,7 +767,7 @@
       container.innerHTML =
         '<div class="chat-empty">' +
           '<strong>Ruang Chat Bridge6 Siap!</strong><br>' +
-          'Ketuk ikon klip <strong>&#128206;</strong> atau kamera di bawah untuk kirim <strong>Foto Biasa</strong>, <strong>Foto/Video HD</strong>, <strong>Video</strong>, atau <strong>File Asli</strong> antar iPhone 6 &amp; Android.' +
+          'Ketuk ikon kamera atau klip <strong>&#128206;</strong> di bawah untuk kirim <strong>Foto &amp; Video Anti-Mirror</strong>, <strong>HD</strong>, atau <strong>File Asli</strong> antar iPhone 6 &amp; Android.' +
         '</div>';
       return;
     }
@@ -478,7 +817,6 @@
     return new Blob([u8], { type: mime });
   }
 
-  // Kompresi ringan HANYA untuk Foto Standar (HD OFF). Mode HD & File 100% utuh tanpa sentuhan canvas!
   function prepareStandardImage(file, callback) {
     var mime = String(file.type || '');
     if (mime.indexOf('image/') !== 0 || mime === 'image/gif' || file.size <= 350 * 1024 || !window.URL || !URL.createObjectURL) {
@@ -604,7 +942,7 @@
     }
   }
 
-  function enqueueFilesToChat(files, mode, captionText) {
+  function enqueueFilesToChat(files, mode, captionText, unmirrorVideo) {
     if (!files || !files.length) {
       return;
     }
@@ -627,6 +965,7 @@
         size: f.size,
         caption: i === 0 ? (captionText || '') : '',
         mode: mode,
+        unmirrorVideo: !!(unmirrorVideo && mime.indexOf('video/') === 0),
         localUrl: localUrl,
         progress: 5,
         error: '',
@@ -656,7 +995,8 @@
       prepareFn(pItem.file, function (finalBlob) {
         var finalMime = (finalBlob && finalBlob.type) ? finalBlob.type : pItem.mime_type;
         var finalSize = finalBlob ? finalBlob.size : pItem.size;
-        var prefix = pItem.mode === 'hd' ? 'hd_' : (pItem.mode === 'doc' ? 'doc_' : 'std_');
+        var modePrefix = pItem.mode === 'hd' ? 'hd_' : (pItem.mode === 'doc' ? 'doc_' : 'std_');
+        var prefix = (pItem.unmirrorVideo ? 'unmir_' : '') + modePrefix;
         var storagePath = prefix + Date.now() + '_' + Math.floor(Math.random() * 10000) + '_' + sanitizeFileName(pItem.name);
 
         xhrUploadStorage(storagePath, finalBlob, finalMime, function (pct) {
@@ -770,7 +1110,7 @@
       });
   }
 
-  /* ==================== WA MEDIA PREVIEW COMPOSER (HD / STANDAR / FILE) ==================== */
+  /* ==================== WA MEDIA PREVIEW COMPOSER ==================== */
 
   function closeAttachMenu() {
     var menu = $('wa-attach-menu');
@@ -782,11 +1122,24 @@
   function updateComposerUi() {
     var hdBtn = $('btn-comp-hd');
     var docBtn = $('btn-comp-doc');
+    var unmirBtn = $('btn-comp-unmirror');
     var banner = $('comp-mode-banner');
 
     hdBtn.className = state.composerMode === 'hd' ? 'wa-mode-pill active' : 'wa-mode-pill';
     hdBtn.textContent = state.composerMode === 'hd' ? 'HD \u2713' : 'HD';
     docBtn.className = state.composerMode === 'doc' ? 'wa-mode-pill active' : 'wa-mode-pill';
+
+    var first = state.composerFiles[0];
+    var firstMime = first ? String(first.type || '') : '';
+    var canFlip = state.composerFiles.length === 1 && (firstMime.indexOf('image/') === 0 || firstMime.indexOf('video/') === 0);
+    unmirBtn.className = canFlip
+      ? (state.composerUnmirrorVideo ? 'wa-mode-pill active' : 'wa-mode-pill')
+      : 'wa-mode-pill hidden';
+
+    var vidEl = $('comp-preview-video');
+    if (vidEl && vidEl.className.indexOf('hidden') === -1) {
+      vidEl.className = state.composerUnmirrorVideo ? 'wa-comp-video unmirrored-media' : 'wa-comp-video';
+    }
 
     if (state.composerMode === 'hd') {
       banner.textContent = 'Kualitas HD (100% Asli) \u2022 Warna & resolusi utuh tanpa kompresi';
@@ -797,25 +1150,13 @@
     }
   }
 
-  function openComposer(fileList, initialMode) {
-    closeAttachMenu();
-    if (!fileList || !fileList.length) {
-      return;
-    }
-    var arr = [];
-    var totalBytes = 0;
-    for (var i = 0; i < fileList.length; i++) {
-      arr.push(fileList[i]);
-      totalBytes += fileList[i].size || 0;
-    }
-    state.composerFiles = arr;
-    state.composerMode = initialMode || (state.defaultHd ? 'hd' : 'std');
-
+  function renderComposerStage() {
     if (state.composerObjUrl) {
       try { URL.revokeObjectURL(state.composerObjUrl); } catch (e) {}
       state.composerObjUrl = null;
     }
 
+    var arr = state.composerFiles;
     var imgEl = $('comp-preview-img');
     var vidEl = $('comp-preview-video');
     var cardEl = $('comp-preview-card');
@@ -826,13 +1167,12 @@
     vidEl.removeAttribute('src');
     cardEl.className = 'wa-comp-filecard hidden';
 
+    if (!arr.length) {
+      return;
+    }
+
     var first = arr[0];
     var mime = String(first.type || '');
-    var allMedia = (mime.indexOf('image/') === 0 || mime.indexOf('video/') === 0);
-
-    if (!allMedia && initialMode !== 'doc') {
-      state.composerMode = 'doc';
-    }
 
     if (arr.length === 1 && state.composerMode !== 'doc' && mime.indexOf('image/') === 0 && window.URL && URL.createObjectURL) {
       state.composerObjUrl = URL.createObjectURL(first);
@@ -841,11 +1181,15 @@
     } else if (arr.length === 1 && state.composerMode !== 'doc' && mime.indexOf('video/') === 0 && window.URL && URL.createObjectURL) {
       state.composerObjUrl = URL.createObjectURL(first);
       vidEl.src = state.composerObjUrl;
-      vidEl.className = 'wa-comp-video';
+      vidEl.className = state.composerUnmirrorVideo ? 'wa-comp-video unmirrored-media' : 'wa-comp-video';
     } else {
+      var totalBytes = 0;
       var names = [];
-      for (var k = 0; k < Math.min(4, arr.length); k++) {
-        names.push(escapeHtml(arr[k].name) + ' (' + formatBytes(arr[k].size) + ')');
+      for (var k = 0; k < arr.length; k++) {
+        totalBytes += arr[k].size || 0;
+        if (k < 4) {
+          names.push(escapeHtml(arr[k].name) + ' (' + formatBytes(arr[k].size) + ')');
+        }
       }
       if (arr.length > 4) {
         names.push('+' + (arr.length - 4) + ' berkas lainnya');
@@ -856,8 +1200,41 @@
         '<div style="font-size:12px;color:#cbd5e1;line-height:1.6;word-break:break-all;">' + names.join('<br>') + '</div>';
       cardEl.className = 'wa-comp-filecard';
     }
+  }
+
+  function openComposer(fileList, initialMode, autoUnmirrorNativeFront) {
+    closeAttachMenu();
+    if (!fileList || !fileList.length) {
+      return;
+    }
+    var arr = [];
+    for (var i = 0; i < fileList.length; i++) {
+      arr.push(fileList[i]);
+    }
+
+    var first = arr[0];
+    var mime = String(first.type || '');
+    var allMedia = (mime.indexOf('image/') === 0 || mime.indexOf('video/') === 0);
+
+    state.composerFiles = arr;
+    state.composerMode = (!allMedia && initialMode !== 'doc') ? 'doc' : (initialMode || (state.defaultHd ? 'hd' : 'std'));
+    // Jika rekaman video berasal dari fallback native kamera depan Android (yang biasanya di-mirror oleh kamera bawaan HP), otomatis aktifkan Anti-Mirror
+    state.composerUnmirrorVideo = !!(autoUnmirrorNativeFront && isAndroidDevice() && mime.indexOf('video/') === 0);
 
     $('comp-caption-input').value = '';
+
+    // Jika foto berasal dari fallback native kamera depan Android, balik otomatis agar langsung tidak mirror
+    if (autoUnmirrorNativeFront && isAndroidDevice() && arr.length === 1 && mime.indexOf('image/') === 0) {
+      flipImageFileHorizontally(first, function (unmirroredFile) {
+        state.composerFiles = [unmirroredFile];
+        renderComposerStage();
+        updateComposerUi();
+        $('wa-composer-modal').className = 'wa-composer';
+      });
+      return;
+    }
+
+    renderComposerStage();
     updateComposerUi();
     $('wa-composer-modal').className = 'wa-composer';
   }
@@ -872,6 +1249,7 @@
       state.composerObjUrl = null;
     }
     state.composerFiles = [];
+    state.composerUnmirrorVideo = false;
     $('wa-composer-modal').className = 'wa-composer hidden';
   }
 
@@ -1041,6 +1419,7 @@
     var mime = String(item.mime_type || '');
     var isImage = mime.indexOf('image/') === 0;
     var isVideo = mime.indexOf('video/') === 0;
+    var unmir = isItemUnmirrored(item);
 
     $('modal-title').textContent = item.name || 'Preview';
     $('modal-loading').className = 'muted-text hidden';
@@ -1070,7 +1449,7 @@
       imgEl.className = 'modal-img';
     } else if (isVideo && isSafeHttpsUrl(fileUrl)) {
       vidEl.src = fileUrl;
-      vidEl.className = 'modal-video';
+      vidEl.className = unmir ? 'modal-video unmirrored-media' : 'modal-video';
     } else {
       $('modal-note').innerHTML =
         '<strong>' + escapeHtml(item.name || 'Berkas') + '</strong><br>' +
@@ -1195,6 +1574,62 @@
       }
     });
 
+    // Tombol Kamera Langsung Anti-Mirror
+    $('btn-inline-cam').addEventListener('click', function () {
+      openLiveCam('user', 'photo');
+    });
+    $('btn-attach-cam-front').addEventListener('click', function () {
+      openLiveCam('user', 'photo');
+    });
+    $('btn-attach-cam-back').addEventListener('click', function () {
+      openLiveCam('environment', 'photo');
+    });
+    $('btn-attach-cam-vid').addEventListener('click', function () {
+      openLiveCam('user', 'video');
+    });
+
+    // Kontrol Modal Kamera Langsung
+    $('btn-livecam-close').addEventListener('click', closeLiveCam);
+    $('btn-livecam-gallery').addEventListener('click', closeLiveCam);
+
+    $('btn-livecam-hd').addEventListener('click', function () {
+      state.defaultHd = !state.defaultHd;
+      $('btn-bar-hd').className = state.defaultHd ? 'wa-hd-chip active' : 'wa-hd-chip';
+      updateLiveCamUi();
+    });
+
+    $('btn-cam-mode-photo').addEventListener('click', function () {
+      if (state.camMode === 'photo' || state.camRecording) {
+        return;
+      }
+      state.camMode = 'photo';
+      startLiveCamStream();
+    });
+
+    $('btn-cam-mode-video').addEventListener('click', function () {
+      if (state.camMode === 'video' || state.camRecording) {
+        return;
+      }
+      state.camMode = 'video';
+      startLiveCamStream();
+    });
+
+    $('btn-livecam-switch').addEventListener('click', function () {
+      if (state.camRecording) {
+        return;
+      }
+      state.camFacing = state.camFacing === 'user' ? 'environment' : 'user';
+      startLiveCamStream();
+    });
+
+    $('btn-livecam-shutter').addEventListener('click', function () {
+      if (state.camMode === 'photo') {
+        captureLivePhoto();
+      } else {
+        toggleLiveVideoRecord();
+      }
+    });
+
     // Toggle Default HD di bar bawah
     $('btn-bar-hd').addEventListener('click', function () {
       state.defaultHd = !state.defaultHd;
@@ -1212,56 +1647,85 @@
       }
     });
 
-    // File Pickers WA
+    // File Pickers Galeri & Fallback Native Camera
     $('input-wa-media').addEventListener('change', function () {
-      var files = this.files;
-      openComposer(files, state.defaultHd ? 'hd' : 'std');
+      openComposer(this.files, state.defaultHd ? 'hd' : 'std', false);
       this.value = '';
     });
 
     $('input-wa-hd').addEventListener('change', function () {
-      var files = this.files;
-      openComposer(files, 'hd');
+      openComposer(this.files, 'hd', false);
       this.value = '';
     });
 
     $('input-wa-doc').addEventListener('change', function () {
-      var files = this.files;
-      openComposer(files, 'doc');
+      openComposer(this.files, 'doc', false);
       this.value = '';
     });
 
-    $('input-wa-cam-photo').addEventListener('change', function () {
-      var files = this.files;
-      openComposer(files, state.defaultHd ? 'hd' : 'std');
+    $('input-wa-cam-front-photo').addEventListener('change', function () {
+      openComposer(this.files, state.defaultHd ? 'hd' : 'std', true);
       this.value = '';
     });
 
-    $('input-wa-cam-video').addEventListener('change', function () {
-      var files = this.files;
-      openComposer(files, state.defaultHd ? 'hd' : 'std');
+    $('input-wa-cam-back-photo').addEventListener('change', function () {
+      openComposer(this.files, state.defaultHd ? 'hd' : 'std', false);
+      this.value = '';
+    });
+
+    $('input-wa-cam-front-video').addEventListener('change', function () {
+      openComposer(this.files, state.defaultHd ? 'hd' : 'std', true);
+      this.value = '';
+    });
+
+    $('input-wa-cam-back-video').addEventListener('change', function () {
+      openComposer(this.files, state.defaultHd ? 'hd' : 'std', false);
       this.value = '';
     });
 
     // Kontrol WA Preview Composer
     $('btn-comp-cancel').addEventListener('click', closeComposer);
 
+    $('btn-comp-unmirror').addEventListener('click', function () {
+      if (state.composerFiles.length !== 1) {
+        return;
+      }
+      var f = state.composerFiles[0];
+      var mime = String(f.type || '');
+      if (mime.indexOf('image/') === 0) {
+        var btn = this;
+        btn.disabled = true;
+        flipImageFileHorizontally(f, function (flipped) {
+          btn.disabled = false;
+          state.composerFiles = [flipped];
+          renderComposerStage();
+          updateComposerUi();
+        });
+      } else if (mime.indexOf('video/') === 0) {
+        state.composerUnmirrorVideo = !state.composerUnmirrorVideo;
+        updateComposerUi();
+      }
+    });
+
     $('btn-comp-hd').addEventListener('click', function () {
       state.composerMode = state.composerMode === 'hd' ? 'std' : 'hd';
+      renderComposerStage();
       updateComposerUi();
     });
 
     $('btn-comp-doc').addEventListener('click', function () {
       state.composerMode = state.composerMode === 'doc' ? (state.defaultHd ? 'hd' : 'std') : 'doc';
+      renderComposerStage();
       updateComposerUi();
     });
 
     $('btn-comp-send').addEventListener('click', function () {
       var filesToSend = state.composerFiles.slice();
       var modeToSend = state.composerMode;
+      var unmirVid = state.composerUnmirrorVideo;
       var cap = ($('comp-caption-input').value || '').trim();
       closeComposer();
-      enqueueFilesToChat(filesToSend, modeToSend, cap);
+      enqueueFilesToChat(filesToSend, modeToSend, cap, unmirVid);
     });
 
     $('comp-caption-input').addEventListener('keydown', function (e) {
@@ -1271,7 +1735,7 @@
       }
     });
 
-    // Klik di dalam Ruang Chat (Preview & Hapus)
+    // Klik di dalam Ruang Chat
     $('chat-stream').addEventListener('click', function (e) {
       var el = e.target;
       while (el && el !== $('chat-stream')) {

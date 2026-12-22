@@ -517,7 +517,10 @@ html, body {
   color: #0b141a;
 }
 
-.wa-inline-cam {
+.wa-inline-cam,
+.wa-inline-cam-btn {
+  background: transparent;
+  border: none;
   color: #8696a0;
   padding: 5px 2px 5px 8px;
   cursor: pointer;
@@ -581,6 +584,13 @@ html, body {
   text-decoration: none;
 }
 
+.wa-attach-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+}
+
 .wa-attach-circle {
   display: block;
   width: 52px;
@@ -609,7 +619,202 @@ html, body {
 .bg-teal { background-color: #00a884; }
 .bg-indigo { background-color: #5157ae; }
 .bg-pink { background-color: #ff2e74; }
+.bg-blue { background-color: #0284c7; }
 .bg-orange { background-color: #ff7f27; }
+
+.unmirrored-media {
+  -webkit-transform: scaleX(-1);
+  transform: scaleX(-1);
+}
+
+/* Live In-App Anti-Mirror Camera */
+.livecam-modal {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 65;
+  background-color: #000000;
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-orient: vertical;
+  -webkit-box-direction: normal;
+  -webkit-flex-direction: column;
+  flex-direction: column;
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.livecam-top {
+  padding: 10px 12px;
+  background-color: rgba(11, 20, 26, 0.85);
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-box-pack: justify;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+}
+
+.livecam-badge {
+  font-size: 12px;
+  font-weight: 700;
+  color: #99e6d5;
+  background-color: rgba(0, 168, 132, 0.18);
+  border: 1px solid rgba(0, 168, 132, 0.45);
+  padding: 4px 10px;
+  border-radius: 14px;
+}
+
+.livecam-hd-btn {
+  margin-left: 0;
+}
+
+.livecam-stage {
+  -webkit-box-flex: 1;
+  -webkit-flex: 1;
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+  background-color: #000000;
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-box-pack: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+}
+
+.livecam-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* Anti-Mirror: paksa tidak pernah mirror di kamera depan */
+  -webkit-transform: none !important;
+  transform: none !important;
+}
+
+.livecam-timer {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  -webkit-transform: translateX(-50%);
+  transform: translateX(-50%);
+  background-color: rgba(220, 38, 38, 0.88);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 14px;
+}
+
+.livecam-bottom {
+  background-color: rgba(11, 20, 26, 0.92);
+  padding: 10px 16px 20px;
+  padding-bottom: calc(18px + constant(safe-area-inset-bottom));
+  padding-bottom: calc(18px + env(safe-area-inset-bottom));
+}
+
+.livecam-modes {
+  text-align: center;
+  margin-bottom: 14px;
+}
+
+.cam-mode-tab {
+  background: transparent;
+  border: none;
+  color: #8696a0;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 5px 14px;
+  border-radius: 14px;
+  cursor: pointer;
+  margin: 0 4px;
+}
+
+.cam-mode-tab.active {
+  background-color: #1f2c34;
+  color: #00a884;
+}
+
+.livecam-controls {
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-box-pack: justify;
+  -webkit-justify-content: space-between;
+  justify-content: space-between;
+  max-width: 320px;
+  margin: 0 auto;
+}
+
+.livecam-side-btn {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background-color: #1f2c34;
+  border: 1px solid #2a3942;
+  color: #e9edef;
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-box-pack: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.livecam-shutter {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  border: 4px solid #ffffff;
+  background-color: transparent;
+  padding: 5px;
+  cursor: pointer;
+  display: -webkit-box;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-box-align: center;
+  -webkit-align-items: center;
+  align-items: center;
+  -webkit-box-pack: center;
+  -webkit-justify-content: center;
+  justify-content: center;
+}
+
+.livecam-shutter-inner {
+  display: block;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background-color: #ffffff;
+}
+
+.livecam-shutter-inner.video-ready {
+  background-color: #ef4444;
+}
+
+.livecam-shutter-inner.video-rec {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background-color: #ef4444;
+}
 
 .wa-attach-label {
   display: block;
