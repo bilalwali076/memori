@@ -268,62 +268,59 @@
   }
 
   function uploadSingleFile(file) {
-    return new Promise(function (resolve, reject) {
-      if (file.size > MAX_UPLOAD_BYTES) {
-        reject(new Error(file.name + ' melebihi 8 MB.'));
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return Promise.reject(new Error(file.name + ' melebihi 8 MB.'));
+    }
+    var origName = file.name || ('foto-' + Date.now() + '.jpg');
+    var mimeType = file.type || 'application/octet-stream';
+    var storagePath = Date.now() + '_' + Math.floor(Math.random() * 10000) + '_' + sanitizeFileName(origName);
+
+    // 1. Kirim file asli LANGSUNG tanpa menunggu proses thumbnail
+    var uploadOriginal = fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET_NAME + '/' + encodeURIComponent(storagePath), {
+      method: 'POST',
+      headers: sbHeaders({
+        'Content-Type': mimeType,
+        'x-upsert': 'false'
+      }),
+      body: file
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.text().then(function (t) {
+          throw new Error(t || ('HTTP ' + res.status));
+        });
+      }
+    });
+
+    // 2. Buat & unggah thumbnail kecil di latar belakang (tidak menghambat upload)
+    createThumbnailBlob(file, 320, 0.72, function (thumbBlob) {
+      if (!thumbBlob) {
         return;
       }
-      var origName = file.name || ('foto-' + Date.now() + '.jpg');
-      var mimeType = file.type || 'application/octet-stream';
-      var storagePath = Date.now() + '_' + Math.floor(Math.random() * 10000) + '_' + sanitizeFileName(origName);
+      fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET_NAME + '/thumbs/' + encodeURIComponent(storagePath), {
+        method: 'POST',
+        headers: sbHeaders({
+          'Content-Type': 'image/jpeg',
+          'x-upsert': 'true'
+        }),
+        body: thumbBlob
+      }).catch(function () {});
+    });
 
-      createThumbnailBlob(file, 320, 0.72, function (thumbBlob) {
-        var uploadOriginal = fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET_NAME + '/' + encodeURIComponent(storagePath), {
-          method: 'POST',
-          headers: sbHeaders({
-            'Content-Type': mimeType,
-            'x-upsert': 'false'
-          }),
-          body: file
-        }).then(function (res) {
-          if (!res.ok) {
-            return res.text().then(function (t) {
-              throw new Error(t || ('HTTP ' + res.status));
-            });
-          }
-        });
-
-        var uploadThumb = thumbBlob
-          ? fetch(SUPABASE_URL + '/storage/v1/object/' + BUCKET_NAME + '/thumbs/' + encodeURIComponent(storagePath), {
-              method: 'POST',
-              headers: sbHeaders({
-                'Content-Type': 'image/jpeg',
-                'x-upsert': 'true'
-              }),
-              body: thumbBlob
-            }).catch(function () {})
-          : Promise.resolve();
-
-        Promise.all([uploadOriginal, uploadThumb])
-          .then(function () {
-            return sbRest(TABLE_NAME, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Prefer': 'return=representation'
-              },
-              body: JSON.stringify({
-                name: origName,
-                mime_type: mimeType,
-                size: file.size,
-                caption: '',
-                storage_path: storagePath,
-                trashed: false
-              })
-            });
-          })
-          .then(resolve)
-          .catch(reject);
+    return uploadOriginal.then(function () {
+      return sbRest(TABLE_NAME, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Prefer': 'return=minimal'
+        },
+        body: JSON.stringify({
+          name: origName,
+          mime_type: mimeType,
+          size: file.size,
+          caption: '',
+          storage_path: storagePath,
+          trashed: false
+        })
       });
     });
   }
@@ -346,38 +343,52 @@
     }
 
     var total = files.length;
+    var doneCount = 0;
     var okCount = 0;
     var failCount = 0;
     var lastErr = '';
-    var idx = 0;
+    var nextIdx = 0;
+    var concurrency = Math.min(3, total);
 
-    function next() {
-      if (idx >= total) {
+    showLocalPreview(mode, files[0]);
+    setStatus(statusId, 'Mengirim ' + total + ' foto...');
+
+    function finishOne() {
+      doneCount++;
+      if (doneCount < total) {
+        setStatus(statusId, 'Terkirim ' + okCount + '/' + total + '...');
+        runWorker();
+      } else {
         inputEl.value = '';
         if (failCount === 0) {
-          setStatus(statusId, 'Berhasil mengunggah ' + okCount + ' foto!');
+          setStatus(statusId, 'Berhasil terkirim ' + okCount + ' foto!');
         } else {
           setStatus(statusId, 'Selesai: ' + okCount + ' berhasil, ' + failCount + ' gagal (' + lastErr + ').');
         }
+      }
+    }
+
+    function runWorker() {
+      if (nextIdx >= total) {
         return;
       }
-      var f = files[idx];
-      idx++;
-      showLocalPreview(mode, f);
-      setStatus(statusId, 'Mengunggah ' + idx + '/' + total + '...');
+      var f = files[nextIdx];
+      nextIdx++;
       uploadSingleFile(f)
         .then(function () {
           okCount++;
-          next();
+          finishOne();
         })
         .catch(function (err) {
           failCount++;
           lastErr = err && err.message ? err.message : 'Gagal';
-          next();
+          finishOne();
         });
     }
 
-    next();
+    for (var w = 0; w < concurrency; w++) {
+      runWorker();
+    }
   }
 
   function updateBulkControls() {
