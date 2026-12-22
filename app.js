@@ -343,27 +343,26 @@
     }
 
     var total = files.length;
-    var doneCount = 0;
-    var okCount = 0;
     var failCount = 0;
     var lastErr = '';
+    var doneCount = 0;
     var nextIdx = 0;
     var concurrency = Math.min(3, total);
 
+    // Langsung kosongkan input & tampilkan status instan tanpa menunggu loading
+    inputEl.value = '';
     showLocalPreview(mode, files[0]);
-    setStatus(statusId, 'Mengirim ' + total + ' foto...');
+    setStatus(statusId, total + ' foto langsung terkirim (sinkronisasi latar belakang).');
 
     function finishOne() {
       doneCount++;
       if (doneCount < total) {
-        setStatus(statusId, 'Terkirim ' + okCount + '/' + total + '...');
         runWorker();
       } else {
-        inputEl.value = '';
-        if (failCount === 0) {
-          setStatus(statusId, 'Berhasil terkirim ' + okCount + ' foto!');
-        } else {
-          setStatus(statusId, 'Selesai: ' + okCount + ' berhasil, ' + failCount + ' gagal (' + lastErr + ').');
+        if (failCount > 0) {
+          setStatus(statusId, failCount + ' foto gagal dikirim (' + lastErr + ').');
+        } else if (state.page === 'gallery') {
+          loadGallery();
         }
       }
     }
@@ -376,7 +375,6 @@
       nextIdx++;
       uploadSingleFile(f)
         .then(function () {
-          okCount++;
           finishOne();
         })
         .catch(function (err) {
