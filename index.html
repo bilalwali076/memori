@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Bridge6">
+  <title>Bridge6 Galeri</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Layar Utama -->
+    <div id="screen-main" class="screen-main">
+      <header class="topbar">
+        <div class="topbar-inner">
+          <span class="topbar-title">Bridge6</span>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- Halaman Home -->
+        <section id="page-home" class="page">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Kuota Supabase Storage</h2>
+              <button id="btn-refresh-home" type="button" class="btn-small">Muat Ulang</button>
+            </div>
+            <div class="quota-bar">
+              <div id="quota-fill" class="quota-fill" style="width: 0%;"></div>
+            </div>
+            <p id="quota-text" class="muted-text">Memuat kuota...</p>
+          </div>
+
+          <div class="stats-row clearfix">
+            <div class="stat-col">
+              <div class="card stat-card">
+                <div class="stat-label">Foto Aktif</div>
+                <div id="stat-active" class="stat-value">0</div>
+              </div>
+            </div>
+            <div class="stat-col stat-col-right">
+              <div class="card stat-card">
+                <div class="stat-label">Sampah Bridge6</div>
+                <div id="stat-trash" class="stat-value">0</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Aksi Cepat</h2>
+            <div class="quick-actions">
+              <button type="button" class="btn btn-primary btn-block quick-btn" data-go="camera">Ambil Foto Kamera</button>
+              <button type="button" class="btn btn-secondary btn-block quick-btn" data-go="upload">Upload File</button>
+              <button type="button" class="btn btn-secondary btn-block quick-btn" data-go="gallery">Buka Galeri</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Halaman Kamera -->
+        <section id="page-camera" class="page hidden">
+          <div class="card">
+            <h2 class="card-title">Kamera</h2>
+            <p class="muted-text">Ambil foto langsung dari kamera belakang (maks 8 MB).</p>
+            <label for="camera-input" class="btn btn-primary btn-block file-label">Buka Kamera</label>
+            <input id="camera-input" type="file" accept="image/*" capture="environment" class="hidden-input">
+
+            <div id="camera-preview-wrap" class="preview-wrap hidden">
+              <img id="camera-preview-img" class="preview-img" alt="Preview kamera">
+              <div id="camera-file-info" class="file-info"></div>
+            </div>
+
+            <div class="form-group">
+              <label for="camera-caption">Keterangan (opsional)</label>
+              <input id="camera-caption" type="text" maxlength="200" placeholder="Tulis keterangan foto...">
+            </div>
+
+            <div id="camera-status" class="status-msg hidden"></div>
+            <button id="btn-camera-upload" type="button" class="btn btn-primary btn-block" disabled>Unggah Foto</button>
+          </div>
+        </section>
+
+        <!-- Halaman Upload -->
+        <section id="page-upload" class="page hidden">
+          <div class="card">
+            <h2 class="card-title">Upload File</h2>
+            <p class="muted-text">Pilih gambar atau berkas dari perangkat (maks 8 MB).</p>
+            <label for="upload-input" class="btn btn-secondary btn-block file-label">Pilih File</label>
+            <input id="upload-input" type="file" class="hidden-input">
+
+            <div id="upload-preview-wrap" class="preview-wrap hidden">
+              <img id="upload-preview-img" class="preview-img hidden" alt="Preview upload">
+              <div id="upload-file-info" class="file-info"></div>
+            </div>
+
+            <div class="form-group">
+              <label for="upload-caption">Keterangan (opsional)</label>
+              <input id="upload-caption" type="text" maxlength="200" placeholder="Tulis keterangan file...">
+            </div>
+
+            <div id="upload-status" class="status-msg hidden"></div>
+            <button id="btn-file-upload" type="button" class="btn btn-primary btn-block" disabled>Unggah File</button>
+          </div>
+        </section>
+
+        <!-- Halaman Galeri -->
+        <section id="page-gallery" class="page hidden">
+          <div class="card gallery-toolbar">
+            <div class="tabs clearfix">
+              <button id="tab-active" type="button" class="tab-btn active">Aktif</button>
+              <button id="tab-trash" type="button" class="tab-btn">Sampah Bridge6</button>
+            </div>
+            <div class="bulk-bar clearfix">
+              <label class="select-all-label">
+                <input id="chk-select-all" type="checkbox"> Pilih Semua
+              </label>
+              <div class="bulk-actions">
+                <button id="btn-gallery-refresh" type="button" class="btn-small">Segarkan</button>
+                <button id="btn-bulk-trash" type="button" class="btn-small btn-danger hidden">Hapus</button>
+                <button id="btn-bulk-restore" type="button" class="btn-small btn-accent hidden">Pulihkan</button>
+                <button id="btn-bulk-delete" type="button" class="btn-small btn-danger hidden">Hapus Permanen</button>
+              </div>
+            </div>
+            <div id="gallery-status" class="status-msg hidden"></div>
+          </div>
+
+          <div id="gallery-grid" class="gallery-grid clearfix"></div>
+        </section>
+      </main>
+
+      <!-- Bottom Navigation -->
+      <nav class="bottom-nav" aria-label="Navigasi utama">
+        <button type="button" class="nav-btn active" data-page="home">
+          <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+          <span>Home</span>
+        </button>
+        <button type="button" class="nav-btn" data-page="camera">
+          <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true"><path d="M12 8.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
+          <span>Kamera</span>
+        </button>
+        <button type="button" class="nav-btn" data-page="upload">
+          <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true"><path d="M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z"/></svg>
+          <span>Upload</span>
+        </button>
+        <button type="button" class="nav-btn" data-page="gallery">
+          <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
+          <span>Galeri</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- Modal Preview Penuh -->
+    <div id="preview-modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-backdrop" id="modal-backdrop"></div>
+      <div class="modal-panel">
+        <div class="modal-header clearfix">
+          <div id="modal-title" class="modal-title">Preview</div>
+          <button id="btn-modal-close" type="button" class="btn-small">Tutup</button>
+        </div>
+        <div id="modal-body" class="modal-body">
+          <div id="modal-loading" class="muted-text">Memuat berkas...</div>
+          <img id="modal-img" class="modal-img hidden" alt="Preview penuh">
+          <div id="modal-note" class="modal-note hidden"></div>
+        </div>
+        <div class="modal-footer clearfix">
+          <a id="btn-modal-download" class="btn btn-primary modal-action hidden" href="#" download>Unduh</a>
+          <a id="btn-modal-drive" class="btn btn-secondary modal-action hidden" href="#" target="_blank" rel="noopener noreferrer">Buka File</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=13"></script>
+</body>
+</html>
