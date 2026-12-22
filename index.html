@@ -20,6 +20,7 @@
       <header class="topbar">
         <div class="topbar-inner">
           <span class="topbar-title">Bridge6</span>
+          <button id="btn-install" type="button" class="btn-small btn-accent hidden">Instal App</button>
         </div>
       </header>
 
@@ -161,8 +162,19 @@
         </div>
       </div>
     </div>
+    <!-- Modal Panduan Instal -->
+    <div id="install-modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-backdrop" id="install-backdrop"></div>
+      <div class="modal-panel">
+        <div class="modal-header clearfix">
+          <div class="modal-title">Instal Bridge6</div>
+          <button id="btn-install-close" type="button" class="btn-small">Tutup</button>
+        </div>
+        <div id="install-guide-text" class="modal-note"></div>
+      </div>
+    </div>
   </div>
 
-  <script src="app.js?v=17"></script>
+  <script src="app.js?v=18"></script>
 </body>
 </html>

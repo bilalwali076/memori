@@ -16,7 +16,8 @@
     cameraFile: null,
     cameraObjectUrl: null,
     uploadFile: null,
-    uploadObjectUrl: null
+    uploadObjectUrl: null,
+    deferredPrompt: null
   };
 
   function $(id) {
@@ -641,6 +642,59 @@
 
     $('btn-modal-close').addEventListener('click', closePreviewModal);
     $('modal-backdrop').addEventListener('click', closePreviewModal);
+
+    $('btn-install-close').addEventListener('click', function () {
+      $('install-modal').className = 'modal hidden';
+    });
+    $('install-backdrop').addEventListener('click', function () {
+      $('install-modal').className = 'modal hidden';
+    });
+    $('btn-install').addEventListener('click', function () {
+      if (state.deferredPrompt) {
+        state.deferredPrompt.prompt();
+        state.deferredPrompt.userChoice.then(function () {
+          state.deferredPrompt = null;
+        });
+        return;
+      }
+      var ua = navigator.userAgent || '';
+      var isIos = /iPad|iPhone|iPod/i.test(ua);
+      if (isIos) {
+        $('install-guide-text').innerHTML =
+          '<strong>Cara instal di iPhone (Safari):</strong><br><br>' +
+          '1. Ketuk tombol <strong>Share</strong> (kotak dengan panah ke atas di bawah layar).<br>' +
+          '2. Pilih <strong>Add to Home Screen (Tambahkan ke Layar Utama)</strong>.<br>' +
+          '3. Ketuk <strong>Add</strong>.';
+      } else {
+        $('install-guide-text').innerHTML =
+          '<strong>Cara instal di Android (Chrome):</strong><br><br>' +
+          '1. Ketuk menu <strong>&#8942;</strong> di pojok kanan atas browser.<br>' +
+          '2. Pilih <strong>Instal aplikasi</strong> atau <strong>Tambahkan ke Layar utama</strong>.';
+      }
+      $('install-modal').className = 'modal';
+    });
+  }
+
+  function setupInstallButton() {
+    var isStandalone = (window.navigator && window.navigator.standalone === true) ||
+      (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+    if (isStandalone) {
+      return;
+    }
+
+    var btn = $('btn-install');
+    btn.className = 'btn-small btn-accent';
+
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      state.deferredPrompt = e;
+      btn.className = 'btn-small btn-accent';
+    });
+
+    window.addEventListener('appinstalled', function () {
+      state.deferredPrompt = null;
+      btn.className = 'btn-small btn-accent hidden';
+    });
   }
 
   function registerSw() {
@@ -653,6 +707,7 @@
 
   function init() {
     bindEvents();
+    setupInstallButton();
     registerSw();
     switchPage('home');
   }
