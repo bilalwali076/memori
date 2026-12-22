@@ -3,105 +3,119 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <meta name="theme-color" content="#0f172a">
+  <meta name="theme-color" content="#1f2c34">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Bridge6">
-  <title>Bridge6 Galeri</title>
+  <title>Bridge6 Chat &amp; Galeri</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20">
 </head>
 <body>
   <div id="app" class="app-shell">
-    <!-- Layar Utama -->
     <div id="screen-main" class="screen-main">
+      <!-- Header ala WhatsApp -->
       <header class="topbar">
         <div class="topbar-inner">
-          <span class="topbar-title">Bridge6</span>
-          <button id="btn-install" type="button" class="btn-small btn-accent hidden">Instal App</button>
+          <div class="wa-header-left">
+            <div class="wa-avatar">B6</div>
+            <div class="wa-title-wrap">
+              <div class="wa-room-name">Bridge6 Ruang Chat</div>
+              <div id="wa-room-sub" class="wa-room-sub">Foto &bull; Video &bull; HD &bull; File</div>
+            </div>
+          </div>
+          <div class="wa-header-right">
+            <button id="btn-chat-sync" type="button" class="icon-top-btn" title="Segarkan">
+              <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+            </button>
+            <button id="btn-install" type="button" class="btn-small btn-wa-install hidden">Instal</button>
+          </div>
         </div>
       </header>
 
-      <main class="content">
-        <!-- Halaman Home -->
-        <section id="page-home" class="page">
-          <div class="card">
-            <div class="card-header">
-              <h2 class="card-title">Kuota Supabase Storage</h2>
-              <button id="btn-refresh-home" type="button" class="btn-small">Muat Ulang</button>
-            </div>
-            <div class="quota-bar">
-              <div id="quota-fill" class="quota-fill" style="width: 0%;"></div>
-            </div>
-            <p id="quota-text" class="muted-text">Memuat kuota...</p>
+      <main class="content" id="main-content">
+        <!-- HALAMAN 1: RUANG CHAT ALA WHATSAPP -->
+        <section id="page-chat" class="page page-chat">
+          <div id="chat-stream" class="chat-stream">
+            <div class="chat-loading">Memuat ruang chat...</div>
           </div>
 
-          <div class="stats-row clearfix">
-            <div class="stat-col">
-              <div class="card stat-card">
-                <div class="stat-label">Foto Aktif</div>
-                <div id="stat-active" class="stat-value">0</div>
+          <!-- Menu Lampiran Mengambang ala WA (+) -->
+          <div id="wa-attach-menu" class="wa-attach-menu hidden">
+            <div class="wa-attach-grid clearfix">
+              <label for="input-wa-media" class="wa-attach-item">
+                <span class="wa-attach-circle bg-purple">
+                  <svg viewBox="0 0 24 24" class="attach-svg"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
+                </span>
+                <span class="wa-attach-label">Foto &amp; Video</span>
+              </label>
+
+              <label for="input-wa-hd" class="wa-attach-item">
+                <span class="wa-attach-circle bg-teal">
+                  <span class="hd-circle-text">HD</span>
+                </span>
+                <span class="wa-attach-label">Foto/Video HD</span>
+              </label>
+
+              <label for="input-wa-doc" class="wa-attach-item">
+                <span class="wa-attach-circle bg-indigo">
+                  <svg viewBox="0 0 24 24" class="attach-svg"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
+                </span>
+                <span class="wa-attach-label">File / Dokumen</span>
+              </label>
+
+              <label for="input-wa-cam-photo" class="wa-attach-item">
+                <span class="wa-attach-circle bg-pink">
+                  <svg viewBox="0 0 24 24" class="attach-svg"><path d="M12 8.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
+                </span>
+                <span class="wa-attach-label">Kamera Foto</span>
+              </label>
+
+              <label for="input-wa-cam-video" class="wa-attach-item">
+                <span class="wa-attach-circle bg-orange">
+                  <svg viewBox="0 0 24 24" class="attach-svg"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg>
+                </span>
+                <span class="wa-attach-label">Rekam Video</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Hidden File Inputs -->
+          <input id="input-wa-media" type="file" accept="image/*,video/*" multiple class="hidden-input">
+          <input id="input-wa-hd" type="file" accept="image/*,video/*" multiple class="hidden-input">
+          <input id="input-wa-doc" type="file" multiple class="hidden-input">
+          <input id="input-wa-cam-photo" type="file" accept="image/*" capture="environment" class="hidden-input">
+          <input id="input-wa-cam-video" type="file" accept="video/*" capture="environment" class="hidden-input">
+
+          <!-- Bar Input Bawah Persis WhatsApp -->
+          <div class="wa-input-bar">
+            <div class="wa-input-row">
+              <button id="btn-wa-attach" type="button" class="wa-icon-btn" aria-label="Lampiran">
+                <svg viewBox="0 0 24 24" class="svg-icon"><path d="M16.5 6v11.5c0 2.21-1.79 4-4 4s-4-1.79-4-4V5a2.5 2.5 0 0 1 5 0v10.5c0 .55-.45 1-1 1s-1-.45-1-1V6H10v9.5a2.5 2.5 0 0 0 5 0V5c0-2.21-1.79-4-4-4S7 2.79 7 5v12.5c0 3.04 2.46 5.5 5.5 5.5s5.5-2.46 5.5-5.5V6h-1.5z"/></svg>
+              </button>
+
+              <div class="wa-pill-box">
+                <input id="chat-text-input" type="text" class="wa-text-input" placeholder="Ketik pesan..." autocomplete="off">
+                <button id="btn-bar-hd" type="button" class="wa-hd-chip" title="Mode kualitas foto/video">HD</button>
+                <label for="input-wa-media" class="wa-inline-cam" title="Pilih Foto atau Video">
+                  <svg viewBox="0 0 24 24" class="svg-icon"><path d="M12 8.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
+                </label>
               </div>
-            </div>
-            <div class="stat-col stat-col-right">
-              <div class="card stat-card">
-                <div class="stat-label">Sampah Bridge6</div>
-                <div id="stat-trash" class="stat-value">0</div>
-              </div>
-            </div>
-          </div>
 
-          <div class="card">
-            <h2 class="card-title">Aksi Cepat</h2>
-            <div class="quick-actions">
-              <button type="button" class="btn btn-primary btn-block quick-btn" data-go="camera">Ambil Foto Kamera</button>
-              <button type="button" class="btn btn-secondary btn-block quick-btn" data-go="upload">Upload File</button>
-              <button type="button" class="btn btn-secondary btn-block quick-btn" data-go="gallery">Buka Galeri</button>
+              <button id="btn-wa-send-text" type="button" class="wa-send-btn" aria-label="Kirim">
+                <svg viewBox="0 0 24 24" class="send-svg"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+              </button>
             </div>
           </div>
         </section>
 
-        <!-- Halaman Kamera -->
-        <section id="page-camera" class="page hidden">
-          <div class="card">
-            <h2 class="card-title">Kamera</h2>
-            <p class="muted-text">Jepret foto, langsung otomatis terunggah (maks 8 MB).</p>
-            <label for="camera-input" class="btn btn-primary btn-block file-label">Ambil Foto</label>
-            <input id="camera-input" type="file" accept="image/*" capture="environment" class="hidden-input">
-
-            <div id="camera-preview-wrap" class="preview-wrap hidden">
-              <img id="camera-preview-img" class="preview-img" alt="Preview kamera">
-              <div id="camera-file-info" class="file-info"></div>
-            </div>
-
-            <div id="camera-status" class="status-msg hidden"></div>
-          </div>
-        </section>
-
-        <!-- Halaman Upload -->
-        <section id="page-upload" class="page hidden">
-          <div class="card">
-            <h2 class="card-title">Upload Foto</h2>
-            <p class="muted-text">Pilih 1 atau banyak foto sekaligus, langsung otomatis terunggah (maks 8 MB/file).</p>
-            <label for="upload-input" class="btn btn-primary btn-block file-label">Pilih Foto / File</label>
-            <input id="upload-input" type="file" accept="image/*" multiple class="hidden-input">
-
-            <div id="upload-preview-wrap" class="preview-wrap hidden">
-              <img id="upload-preview-img" class="preview-img hidden" alt="Preview upload">
-              <div id="upload-file-info" class="file-info"></div>
-            </div>
-
-            <div id="upload-status" class="status-msg hidden"></div>
-          </div>
-        </section>
-
-        <!-- Halaman Galeri -->
+        <!-- HALAMAN 2: GALERI MEDIA & SAMPAH -->
         <section id="page-gallery" class="page hidden">
           <div class="card gallery-toolbar">
             <div class="tabs clearfix">
-              <button id="tab-active" type="button" class="tab-btn active">Aktif</button>
+              <button id="tab-active" type="button" class="tab-btn active">Media Aktif</button>
               <button id="tab-trash" type="button" class="tab-btn">Sampah Bridge6</button>
             </div>
             <div class="bulk-bar clearfix">
@@ -120,30 +134,96 @@
 
           <div id="gallery-grid" class="gallery-grid clearfix"></div>
         </section>
+
+        <!-- HALAMAN 3: HOME & KUOTA -->
+        <section id="page-home" class="page hidden">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Kuota Penyimpanan Cloud</h2>
+              <button id="btn-refresh-home" type="button" class="btn-small">Muat Ulang</button>
+            </div>
+            <div class="quota-bar">
+              <div id="quota-fill" class="quota-fill" style="width: 0%;"></div>
+            </div>
+            <p id="quota-text" class="muted-text">Memuat kuota...</p>
+          </div>
+
+          <div class="stats-row clearfix">
+            <div class="stat-col">
+              <div class="card stat-card">
+                <div class="stat-label">Media &amp; File Aktif</div>
+                <div id="stat-active" class="stat-value">0</div>
+              </div>
+            </div>
+            <div class="stat-col stat-col-right">
+              <div class="card stat-card">
+                <div class="stat-label">Sampah Bridge6</div>
+                <div id="stat-trash" class="stat-value">0</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Mode Kirim Bridge6 (Ala WA)</h2>
+            <p class="muted-text">
+              &bull; <strong>Foto/Video Standar:</strong> ukuran hemat &amp; cepat terkirim.<br>
+              &bull; <strong>Foto/Video HD:</strong> kualitas &amp; warna 100% asli utuh dengan tanda <strong>HD</strong>.<br>
+              &bull; <strong>File / Dokumen:</strong> kirim foto, video, PDF, ZIP, atau file apa pun sebagai dokumen asli (maks 50 MB/file).
+            </p>
+            <div class="quick-actions">
+              <button type="button" class="btn btn-wa-green btn-block quick-btn" data-go="chat">Buka Ruang Chat WA</button>
+              <button type="button" class="btn btn-secondary btn-block quick-btn" data-go="gallery">Buka Galeri &amp; Sampah</button>
+            </div>
+          </div>
+        </section>
       </main>
 
       <!-- Bottom Navigation -->
       <nav class="bottom-nav" aria-label="Navigasi utama">
-        <button type="button" class="nav-btn active" data-page="home">
-          <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
-          <span>Home</span>
-        </button>
-        <button type="button" class="nav-btn" data-page="camera">
-          <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true"><path d="M12 8.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4zM9 2L7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/></svg>
-          <span>Kamera</span>
-        </button>
-        <button type="button" class="nav-btn" data-page="upload">
-          <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true"><path d="M9 16h6v-6h4l-7-7-7 7h4v6zm-4 2h14v2H5v-2z"/></svg>
-          <span>Upload</span>
+        <button type="button" class="nav-btn active" data-page="chat">
+          <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H5.17L4 17.17V4h16v12zM7 9h10v2H7zm0-3h10v2H7zm0 6h7v2H7z"/></svg>
+          <span>Ruang Chat</span>
         </button>
         <button type="button" class="nav-btn" data-page="gallery">
           <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true"><path d="M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
           <span>Galeri</span>
         </button>
+        <button type="button" class="nav-btn" data-page="home">
+          <svg viewBox="0 0 24 24" class="nav-icon" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg>
+          <span>Info &amp; Kuota</span>
+        </button>
       </nav>
     </div>
 
-    <!-- Modal Preview Penuh -->
+    <!-- Layar Composer Preview Kirim Media ala WhatsApp (Pilih Standar / HD / File) -->
+    <div id="wa-composer-modal" class="wa-composer hidden" role="dialog" aria-modal="true">
+      <div class="wa-comp-top clearfix">
+        <button id="btn-comp-cancel" type="button" class="wa-comp-close" aria-label="Batal">&times;</button>
+        <div class="wa-comp-toggles">
+          <button id="btn-comp-hd" type="button" class="wa-mode-pill">HD</button>
+          <button id="btn-comp-doc" type="button" class="wa-mode-pill">Kirim sbg File</button>
+        </div>
+      </div>
+
+      <div id="comp-mode-banner" class="wa-comp-banner">Kualitas Standar &bull; Hemat &amp; cepat terkirim</div>
+
+      <div class="wa-comp-stage" id="comp-stage">
+        <img id="comp-preview-img" class="wa-comp-img hidden" alt="Preview">
+        <video id="comp-preview-video" class="wa-comp-video hidden" controls playsinline webkit-playsinline></video>
+        <div id="comp-preview-card" class="wa-comp-filecard hidden"></div>
+      </div>
+
+      <div class="wa-comp-bottom">
+        <div class="wa-comp-bar">
+          <input id="comp-caption-input" type="text" class="wa-comp-input" maxlength="500" placeholder="Tambah keterangan..." autocomplete="off">
+          <button id="btn-comp-send" type="button" class="wa-send-btn" aria-label="Kirim Sekarang">
+            <svg viewBox="0 0 24 24" class="send-svg"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Preview Penuh (Foto, Video, & Dokumen) -->
     <div id="preview-modal" class="modal hidden" role="dialog" aria-modal="true">
       <div class="modal-backdrop" id="modal-backdrop"></div>
       <div class="modal-panel">
@@ -152,16 +232,18 @@
           <button id="btn-modal-close" type="button" class="btn-small">Tutup</button>
         </div>
         <div id="modal-body" class="modal-body">
-          <div id="modal-loading" class="muted-text">Memuat berkas...</div>
+          <div id="modal-loading" class="muted-text hidden">Memuat berkas...</div>
           <img id="modal-img" class="modal-img hidden" alt="Preview penuh">
+          <video id="modal-video" class="modal-video hidden" controls playsinline webkit-playsinline></video>
           <div id="modal-note" class="modal-note hidden"></div>
         </div>
         <div class="modal-footer clearfix">
-          <a id="btn-modal-download" class="btn btn-primary modal-action hidden" href="#" download>Unduh</a>
+          <a id="btn-modal-download" class="btn btn-wa-green modal-action hidden" href="#" download>Unduh</a>
           <a id="btn-modal-drive" class="btn btn-secondary modal-action hidden" href="#" target="_blank" rel="noopener noreferrer">Buka File</a>
         </div>
       </div>
     </div>
+
     <!-- Modal Panduan Instal -->
     <div id="install-modal" class="modal hidden" role="dialog" aria-modal="true">
       <div class="modal-backdrop" id="install-backdrop"></div>
@@ -175,6 +257,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=19"></script>
+  <script src="app.js?v=20"></script>
 </body>
 </html>
