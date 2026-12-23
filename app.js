@@ -5,9 +5,11 @@
   var SUPABASE_ANON_KEY = 'sb_publishable_iCBPr_6ms6oSV1oVlxlISg_ip72-LcE';
   var BUCKET_NAME = 'bridge6';
   var TABLE_NAME = 'bridge6_files';
-  var MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB
+  var MAX_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB Cloud
+  var MAX_P2P_BYTES = 250 * 1024 * 1024;   // 250 MB Mode Lokal Tethering (0 Data)
   var STORAGE_LIMIT_BYTES = 1024 * 1024 * 1024;
   var TEXT_MARKER_PATH = 'text://msg';
+  var RTC_SIGNAL_PATH = 'text://rtc';
 
   var state = {
     page: 'chat',
@@ -17,6 +19,7 @@
     chatInitialized: false,
     lastRenderedDate: '',
     pendingUploads: [],
+    localRxMap: {},
     chatSignature: '',
     chatPollingTimer: null,
     chatLoading: false,
@@ -34,6 +37,14 @@
     camRecording: false,
     camTimerId: null,
     camStartSec: 0,
+    peerId: 'p_' + Date.now() + '_' + Math.floor(Math.random() * 99999),
+    p2pState: 'off', // 'off' | 'pairing' | 'connected'
+    p2pPc: null,
+    p2pChannel: null,
+    p2pPollTimer: null,
+    p2pTargetId: '',
+    p2pSeenSignals: {},
+    p2pRxCurrent: null,
     deferredPrompt: null
   };
 
@@ -289,6 +300,507 @@
     } else if (page === 'home') {
       loadHomeData();
     }
+  }
+
+  /* ==================== MODE LOKAL (HOTSPOT TETHERING / WI-FI P2P 0 KUOTA) ==================== */
+
+  function isP2pReady() {
+    return !!(state.p2pState === 'connected' && state.p2pChannel && state.p2pChannel.readyState === 'open');
+  }
+
+  function updateP2pButtonUi() {
+    var btn = $('btn-p2p-toggle');
+    if (!btn) {
+      return;
+    }
+    if (state.p2pState === 'connected') {
+      btn.className = 'btn-small btn-p2p connected';
+      btn.innerHTML = '&#9889; Lokal ON';
+    } else if (state.p2pState === 'pairing') {
+      btn.className = 'btn-small btn-p2p pairing';
+      btn.innerHTML = '&#9889; Mencari...';
+    } else {
+      btn.className = 'btn-small btn-p2p';
+      btn.innerHTML = '&#9889; Lokal';
+    }
+    updateHeaderSyncStatus();
+  }
+
+  function cleanupRtcSignals() {
+    sbRest(TABLE_NAME + '?storage_path=eq.' + encodeURIComponent(RTC_SIGNAL_PATH), {
+      method: 'DELETE'
+    }).catch(function () {});
+  }
+
+  function postRtcSignal(payloadObj) {
+    return sbRest(TABLE_NAME, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Prefer': 'return=minimal'
+      },
+      body: JSON.stringify({
+        name: state.peerId,
+        mime_type: 'text/plain',
+        size: 0,
+        caption: JSON.stringify(payloadObj),
+        storage_path: RTC_SIGNAL_PATH,
+        trashed: false
+      })
+    }).catch(function () {});
+  }
+
+  function stopP2pMode(silent) {
+    if (state.p2pPollTimer) {
+      clearInterval(state.p2pPollTimer);
+      state.p2pPollTimer = null;
+    }
+    if (state.p2pChannel) {
+      try { state.p2pChannel.close(); } catch (e) {}
+      state.p2pChannel = null;
+    }
+    if (state.p2pPc) {
+      try { state.p2pPc.close(); } catch (e2) {}
+      state.p2pPc = null;
+    }
+    state.p2pTargetId = '';
+    state.p2pRxCurrent = null;
+    state.p2pState = 'off';
+    updateP2pButtonUi();
+    if (!silent) {
+      cleanupRtcSignals();
+    }
+  }
+
+  function bindDataChannel(dc) {
+    state.p2pChannel = dc;
+    dc.binaryType = 'arraybuffer';
+
+    dc.onopen = function () {
+      if (state.p2pPollTimer) {
+        clearInterval(state.p2pPollTimer);
+        state.p2pPollTimer = null;
+      }
+      state.p2pState = 'connected';
+      updateP2pButtonUi();
+      cleanupRtcSignals();
+    };
+
+    dc.onclose = function () {
+      if (state.p2pState !== 'off') {
+        stopP2pMode(true);
+      }
+    };
+
+    dc.onerror = function () {
+      if (state.p2pState !== 'off' && !isP2pReady()) {
+        stopP2pMode(true);
+      }
+    };
+
+    dc.onmessage = function (evt) {
+      handleP2pIncomingData(evt.data);
+    };
+  }
+
+  function handleP2pIncomingData(data) {
+    if (typeof data === 'string') {
+      var msg;
+      try {
+        msg = JSON.parse(data);
+      } catch (e) {
+        return;
+      }
+      if (!msg || !msg.kind) {
+        return;
+      }
+
+      if (msg.kind === 'text') {
+        var txtItem = {
+          id: msg.id || ('p2p_txt_' + Date.now()),
+          name: 'Pesan',
+          mime_type: 'text/plain',
+          size: 0,
+          caption: msg.caption || '',
+          storage_path: TEXT_MARKER_PATH,
+          created_at: msg.created_at || new Date().toISOString(),
+          isIncomingP2p: true
+        };
+        state.localRxMap[txtItem.id] = txtItem;
+        var wasNearT = isNearBottom();
+        appendBubbleToDom(txtItem, false);
+        if (wasNearT) {
+          scrollChatToBottom();
+        }
+        return;
+      }
+
+      if (msg.kind === 'file-start') {
+        state.p2pRxCurrent = {
+          meta: msg,
+          chunks: [],
+          received: 0
+        };
+        var tempRx = {
+          id: msg.id,
+          name: msg.name || 'berkas',
+          mime_type: msg.mime_type || 'application/octet-stream',
+          size: Number(msg.size) || 0,
+          caption: msg.caption || '',
+          mode: msg.mode || 'hd',
+          unmirrorVideo: !!msg.unmirrorVideo,
+          localUrl: '',
+          progress: 5,
+          error: '',
+          created_at: msg.created_at || new Date().toISOString(),
+          isIncomingP2p: true
+        };
+        var wasNearF = isNearBottom();
+        appendBubbleToDom(tempRx, true);
+        if (wasNearF) {
+          scrollChatToBottom();
+        }
+        return;
+      }
+
+      if (msg.kind === 'file-end' && state.p2pRxCurrent && state.p2pRxCurrent.meta.id === msg.id) {
+        var rx = state.p2pRxCurrent;
+        state.p2pRxCurrent = null;
+        var blob = new Blob(rx.chunks, { type: rx.meta.mime_type || 'application/octet-stream' });
+        var blobUrl = URL.createObjectURL(blob);
+        var doneItem = {
+          id: rx.meta.id,
+          name: rx.meta.name || 'berkas',
+          mime_type: rx.meta.mime_type || 'application/octet-stream',
+          size: blob.size || rx.meta.size || 0,
+          caption: rx.meta.caption || '',
+          mode: rx.meta.mode || 'hd',
+          unmirrorVideo: !!rx.meta.unmirrorVideo,
+          localBlobUrl: blobUrl,
+          storage_path: (rx.meta.unmirrorVideo ? 'unmir_' : '') + (rx.meta.mode === 'doc' ? 'doc_' : 'hd_') + (rx.meta.name || 'file'),
+          created_at: rx.meta.created_at || new Date().toISOString(),
+          isIncomingP2p: true
+        };
+        state.localRxMap[doneItem.id] = doneItem;
+
+        // Ganti balon penerima secara in-place tanpa scroll ke atas
+        var oldRow = $('bubble-' + doneItem.id);
+        if (oldRow) {
+          oldRow.outerHTML = buildBubbleHtml(doneItem, false);
+        } else {
+          appendBubbleToDom(doneItem, false);
+        }
+        return;
+      }
+      return;
+    }
+
+    // Data biner chunk file (ArrayBuffer atau Blob)
+    if (state.p2pRxCurrent) {
+      var cur = state.p2pRxCurrent;
+      cur.chunks.push(data);
+      var byteLen = data.byteLength || data.size || 0;
+      cur.received += byteLen;
+      var total = Number(cur.meta.size) || 1;
+      var pct = Math.min(99, Math.round((cur.received / total) * 100));
+      var ovEl = $('ov-pct-' + cur.meta.id);
+      if (ovEl) {
+        ovEl.textContent = '\u26A1 ' + pct + '%';
+      }
+      var docSub = $('doc-sub-' + cur.meta.id);
+      if (docSub) {
+        docSub.textContent = '\u26A1 Menerima ' + pct + '%...';
+      }
+    }
+  }
+
+  function createPeerConnectionInstance() {
+    var PeerConn = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+    if (!PeerConn) {
+      return null;
+    }
+    // Prioritaskan kandidat host LAN / Hotspot lokal; STUN hanya cadangan
+    var pc = new PeerConn({
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+    });
+    return pc;
+  }
+
+  function waitIceGatheringComplete(pc, callback) {
+    var done = false;
+    function finish() {
+      if (done) {
+        return;
+      }
+      done = true;
+      callback(pc.localDescription);
+    }
+    if (pc.iceGatheringState === 'complete') {
+      finish();
+      return;
+    }
+    pc.onicegatheringstatechange = function () {
+      if (pc.iceGatheringState === 'complete') {
+        finish();
+      }
+    };
+    pc.onicecandidate = function (evt) {
+      if (!evt.candidate) {
+        finish();
+      }
+    };
+    // Batas tunggu 1.1 detik agar koneksi Hotspot lokal langsung nyambung cepat
+    setTimeout(finish, 1100);
+  }
+
+  function startCallerOffer(remotePeerId) {
+    if (state.p2pPc || state.p2pTargetId) {
+      return;
+    }
+    var pc = createPeerConnectionInstance();
+    if (!pc) {
+      alert('Browser ini tidak mendukung WebRTC Mode Lokal.');
+      stopP2pMode(true);
+      return;
+    }
+    state.p2pTargetId = remotePeerId;
+    state.p2pPc = pc;
+    var dc = pc.createDataChannel('bridge6');
+    bindDataChannel(dc);
+
+    pc.createOffer()
+      .then(function (offer) {
+        return pc.setLocalDescription(offer);
+      })
+      .then(function () {
+        waitIceGatheringComplete(pc, function (desc) {
+          if (desc) {
+            postRtcSignal({
+              type: 'offer',
+              from: state.peerId,
+              to: remotePeerId,
+              sdp: { type: desc.type, sdp: desc.sdp }
+            });
+          }
+        });
+      })
+      .catch(function () {
+        stopP2pMode(true);
+      });
+  }
+
+  function handleIncomingOffer(sig) {
+    if (state.p2pPc) {
+      return;
+    }
+    var pc = createPeerConnectionInstance();
+    if (!pc) {
+      return;
+    }
+    state.p2pTargetId = sig.from;
+    state.p2pPc = pc;
+    pc.ondatachannel = function (evt) {
+      if (evt.channel) {
+        bindDataChannel(evt.channel);
+      }
+    };
+
+    var SessionDesc = window.RTCSessionDescription || function (d) { return d; };
+    pc.setRemoteDescription(new SessionDesc(sig.sdp))
+      .then(function () {
+        return pc.createAnswer();
+      })
+      .then(function (answer) {
+        return pc.setLocalDescription(answer);
+      })
+      .then(function () {
+        waitIceGatheringComplete(pc, function (desc) {
+          if (desc) {
+            postRtcSignal({
+              type: 'answer',
+              from: state.peerId,
+              to: sig.from,
+              sdp: { type: desc.type, sdp: desc.sdp }
+            });
+          }
+        });
+      })
+      .catch(function () {
+        stopP2pMode(true);
+      });
+  }
+
+  function handleIncomingAnswer(sig) {
+    if (!state.p2pPc || state.p2pTargetId !== sig.from) {
+      return;
+    }
+    var SessionDesc = window.RTCSessionDescription || function (d) { return d; };
+    state.p2pPc.setRemoteDescription(new SessionDesc(sig.sdp)).catch(function () {});
+  }
+
+  function pollRtcSignals() {
+    if (state.p2pState !== 'pairing') {
+      return;
+    }
+    sbRest(TABLE_NAME + '?storage_path=eq.' + encodeURIComponent(RTC_SIGNAL_PATH) + '&order=created_at.asc&limit=20')
+      .then(function (rows) {
+        if (state.p2pState !== 'pairing') {
+          return;
+        }
+        var list = rows || [];
+        for (var i = 0; i < list.length; i++) {
+          var r = list[i];
+          if (state.p2pSeenSignals[r.id]) {
+            continue;
+          }
+          state.p2pSeenSignals[r.id] = true;
+          var sig = null;
+          try {
+            sig = JSON.parse(r.caption || '{}');
+          } catch (e) {
+            sig = null;
+          }
+          if (!sig || !sig.from || sig.from === state.peerId) {
+            continue;
+          }
+          if (sig.type === 'hello' && !state.p2pPc) {
+            // Penentu pemanggil tanpa bentrok: ID lebih besar jadi pembuat Offer, ID lebih kecil kirim ulang hello
+            if (state.peerId > sig.from) {
+              startCallerOffer(sig.from);
+            } else {
+              postRtcSignal({ type: 'hello', from: state.peerId });
+            }
+          } else if (sig.type === 'offer' && sig.to === state.peerId) {
+            handleIncomingOffer(sig);
+          } else if (sig.type === 'answer' && sig.to === state.peerId) {
+            handleIncomingAnswer(sig);
+          }
+        }
+      })
+      .catch(function () {});
+  }
+
+  function toggleP2pMode() {
+    if (state.p2pState !== 'off') {
+      stopP2pMode(false);
+      return;
+    }
+    var PeerConn = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+    if (!PeerConn) {
+      alert('Perangkat ini tidak mendukung WebRTC Mode Lokal.');
+      return;
+    }
+    state.p2pState = 'pairing';
+    state.p2pSeenSignals = {};
+    updateP2pButtonUi();
+
+    postRtcSignal({ type: 'hello', from: state.peerId });
+    pollRtcSignals();
+    state.p2pPollTimer = setInterval(pollRtcSignals, 1500);
+
+    // Timeout pencarian 45 detik jika HP kedua belum mengetuk Lokal
+    setTimeout(function () {
+      if (state.p2pState === 'pairing') {
+        stopP2pMode(false);
+      }
+    }, 45000);
+  }
+
+  function streamBlobOverP2p(pItem, blob, finalMime, onProgress) {
+    return new Promise(function (resolve, reject) {
+      if (!isP2pReady()) {
+        reject(new Error('Koneksi Lokal terputus.'));
+        return;
+      }
+      var dc = state.p2pChannel;
+      var total = blob.size || 0;
+      var msgId = 'p2p_' + Date.now() + '_' + Math.floor(Math.random() * 99999);
+
+      try {
+        dc.send(JSON.stringify({
+          kind: 'file-start',
+          id: msgId,
+          name: pItem.name,
+          mime_type: finalMime,
+          size: total,
+          caption: (pItem.caption || '').slice(0, 500),
+          mode: pItem.mode,
+          unmirrorVideo: !!pItem.unmirrorVideo,
+          created_at: pItem.created_at
+        }));
+      } catch (eStart) {
+        reject(eStart);
+        return;
+      }
+
+      var offset = 0;
+      var sliceSize = 262144; // Baca 256 KB per langkah dari disk (hemat RAM iPhone 6)
+      var packetSize = 16384; // Kirim paket 16 KB (aman untuk WebRTC Safari 12 & Chrome)
+
+      function readNextSlice() {
+        if (!isP2pReady()) {
+          reject(new Error('Koneksi Lokal terputus di tengah pengiriman.'));
+          return;
+        }
+        if (offset >= total) {
+          try {
+            dc.send(JSON.stringify({ kind: 'file-end', id: msgId }));
+            resolve({
+              id: msgId,
+              name: pItem.name,
+              mime_type: finalMime,
+              size: total,
+              caption: pItem.caption || '',
+              mode: pItem.mode,
+              unmirrorVideo: !!pItem.unmirrorVideo,
+              localBlobUrl: pItem.localUrl || URL.createObjectURL(blob),
+              storage_path: (pItem.unmirrorVideo ? 'unmir_' : '') + (pItem.mode === 'doc' ? 'doc_' : (pItem.mode === 'hd' ? 'hd_' : 'std_')) + pItem.name,
+              created_at: pItem.created_at,
+              isLocalSentP2p: true
+            });
+          } catch (eEnd) {
+            reject(eEnd);
+          }
+          return;
+        }
+
+        // Tahan sebentar jika buffer WebRTC penuh (> 512 KB) agar tidak drop
+        if (dc.bufferedAmount > 524288) {
+          setTimeout(readNextSlice, 8);
+          return;
+        }
+
+        var end = Math.min(total, offset + sliceSize);
+        var slice = blob.slice(offset, end);
+        var reader = new FileReader();
+        reader.onload = function () {
+          var buf = reader.result;
+          var pos = 0;
+          var len = buf.byteLength;
+          try {
+            while (pos < len) {
+              var chunkEnd = Math.min(len, pos + packetSize);
+              dc.send(buf.slice(pos, chunkEnd));
+              pos = chunkEnd;
+            }
+          } catch (eSend) {
+            reject(eSend);
+            return;
+          }
+          offset = end;
+          if (onProgress && total > 0) {
+            onProgress(Math.min(99, Math.round((offset / total) * 100)));
+          }
+          setTimeout(readNextSlice, 1);
+        };
+        reader.onerror = function () {
+          reject(new Error('Gagal membaca berkas lokal.'));
+        };
+        reader.readAsArrayBuffer(slice);
+      }
+
+      readNextSlice();
+    });
   }
 
   /* ==================== KAMERA LANGSUNG IN-APP ANTI-MIRROR ==================== */
@@ -684,7 +1196,7 @@
       return;
     }
     state.chatLoading = true;
-    sbRest(TABLE_NAME + '?trashed=eq.false&order=created_at.desc&limit=35')
+    sbRest(TABLE_NAME + '?trashed=eq.false&storage_path=neq.' + encodeURIComponent(RTC_SIGNAL_PATH) + '&order=created_at.desc&limit=35')
       .then(function (rows) {
         state.chatLoading = false;
         var list = (rows || []).slice();
@@ -780,19 +1292,23 @@
     var rawCaption = item.caption || '';
     var timeStr = escapeHtml(formatTime(item.created_at));
     var sizeStr = escapeHtml(formatBytes(item.size));
-    var mediaUrl = isPending ? (item.localUrl || '') : getPublicUrl(item.storage_path);
-    var dlUrl = (!isPending && mode !== 'text' && isSafeHttpsUrl(mediaUrl))
-      ? (mediaUrl + '?download=' + encodeURIComponent(item.name || 'bridge6-file'))
+    var mediaUrl = isPending
+      ? (item.localUrl || '')
+      : (item.localBlobUrl ? item.localBlobUrl : getPublicUrl(item.storage_path));
+    var dlUrl = (!isPending && mode !== 'text' && isSafeMediaSrc(mediaUrl))
+      ? (item.localBlobUrl ? item.localBlobUrl : (mediaUrl + '?download=' + encodeURIComponent(item.name || 'bridge6-file')))
       : '';
+    var rowClass = item.isIncomingP2p ? 'wa-row wa-row-in' : 'wa-row';
+    var p2pBadge = (item.isIncomingP2p || item.isLocalSentP2p) ? '<span class="wa-p2p-tag">&#9889; LOKAL</span>' : '';
 
     if (mode === 'text') {
       return (
-        '<div class="wa-row" id="bubble-' + id + '">' +
+        '<div class="' + rowClass + '" id="bubble-' + id + '">' +
           '<div class="wa-bubble wa-bubble-textonly">' +
-            '<div class="wa-caption">' + linkifyText(rawCaption) + '</div>' +
+            '<div class="wa-caption">' + p2pBadge + linkifyText(rawCaption) + '</div>' +
             '<div class="wa-meta">' +
               '<div class="wa-meta-actions" id="meta-act-' + id + '">' +
-                (!isPending ? '<button type="button" class="wa-del-btn" data-chat-action="delete-text" data-id="' + id + '">Hapus</button>' : '') +
+                (!isPending && !item.isIncomingP2p && !item.isLocalSentP2p ? '<button type="button" class="wa-del-btn" data-chat-action="delete-text" data-id="' + id + '">Hapus</button>' : '') +
               '</div>' +
               '<div class="wa-meta-right" id="meta-rt-' + id + '">' +
                 '<span>' + timeStr + '</span>' +
@@ -829,7 +1345,9 @@
           (dlUrl ? '<a class="wa-doc-dl" id="doc-dl-' + id + '" href="' + escapeHtml(dlUrl) + '" download="' + name + '" onclick="event.stopPropagation();" title="Unduh">&#8595;</a>' : '<span class="wa-doc-dl" id="doc-dl-' + id + '">&#8593;</span>') +
         '</div>';
     } else if (isImg) {
-      var imgBadges = mode === 'hd' ? '<div class="wa-badge-overlay"><span class="wa-hd-tag">HD</span></div>' : '';
+      var imgBadges = (p2pBadge || mode === 'hd')
+        ? ('<div class="wa-badge-overlay">' + p2pBadge + (mode === 'hd' ? '<span class="wa-hd-tag">HD</span>' : '') + '</div>')
+        : '';
       innerMedia =
         '<div class="wa-media-box" id="media-click-' + id + '" data-chat-action="preview" data-id="' + id + '">' +
           imgBadges +
@@ -841,6 +1359,7 @@
     } else if (isVid) {
       var vidBadges =
         '<div class="wa-badge-overlay">' +
+          p2pBadge +
           (mode === 'hd' ? '<span class="wa-hd-tag">HD</span>' : '') +
           '<span class="wa-type-tag">&#9654; VIDEO</span>' +
         '</div>';
@@ -862,7 +1381,7 @@
     var errHtml = (isPending && item.error) ? ('<div class="wa-prog-err" id="err-box-' + id + '">Gagal: ' + escapeHtml(item.error) + '</div>') : '';
 
     return (
-      '<div class="wa-row" id="bubble-' + id + '">' +
+      '<div class="' + rowClass + '" id="bubble-' + id + '">' +
         '<div class="wa-bubble">' +
           innerMedia +
           errHtml +
@@ -870,7 +1389,7 @@
           '<div class="wa-meta">' +
             '<div class="wa-meta-actions" id="meta-act-' + id + '">' +
               (dlUrl ? '<a href="' + escapeHtml(dlUrl) + '" download="' + name + '">&#8595; Unduh (' + sizeStr + ')</a>' : '<span>' + sizeStr + '</span>') +
-              (!isPending ? '<button type="button" class="wa-del-btn" data-chat-action="trash" data-id="' + id + '">Hapus</button>' : '') +
+              (!isPending && !item.isIncomingP2p && !item.isLocalSentP2p ? '<button type="button" class="wa-del-btn" data-chat-action="trash" data-id="' + id + '">Hapus</button>' : '') +
             '</div>' +
             '<div class="wa-meta-right" id="meta-rt-' + id + '">' +
               '<span>' + timeStr + '</span>' +
@@ -887,7 +1406,9 @@
     if (!savedRow || !savedRow.id) {
       return;
     }
-    if (findChatItemIndex(savedRow.id) === -1) {
+    if (savedRow.localBlobUrl) {
+      state.localRxMap[savedRow.id] = savedRow;
+    } else if (findChatItemIndex(savedRow.id) === -1) {
       state.chatItems.push(savedRow);
       state.chatSignature = computeSignature(state.chatItems);
     }
@@ -899,8 +1420,8 @@
 
     var realId = savedRow.id;
     var safeRealId = escapeHtml(realId);
-    var publicUrl = getPublicUrl(savedRow.storage_path);
-    var dlUrl = publicUrl + '?download=' + encodeURIComponent(savedRow.name || 'bridge6-file');
+    var publicUrl = savedRow.localBlobUrl ? savedRow.localBlobUrl : getPublicUrl(savedRow.storage_path);
+    var dlUrl = savedRow.localBlobUrl ? savedRow.localBlobUrl : (publicUrl + '?download=' + encodeURIComponent(savedRow.name || 'bridge6-file'));
     var sizeStr = escapeHtml(formatBytes(savedRow.size));
     var timeStr = escapeHtml(formatTime(savedRow.created_at));
     var safeName = escapeHtml(savedRow.name || 'Berkas');
@@ -967,11 +1488,11 @@
     var metaAct = $('meta-act-' + tempId);
     if (metaAct) {
       if (detectItemMode(savedRow) === 'text') {
-        metaAct.innerHTML = '<button type="button" class="wa-del-btn" data-chat-action="delete-text" data-id="' + safeRealId + '">Hapus</button>';
+        metaAct.innerHTML = savedRow.isLocalSentP2p ? '' : '<button type="button" class="wa-del-btn" data-chat-action="delete-text" data-id="' + safeRealId + '">Hapus</button>';
       } else {
         metaAct.innerHTML =
           '<a href="' + escapeHtml(dlUrl) + '" download="' + safeName + '">&#8595; Unduh (' + sizeStr + ')</a>' +
-          '<button type="button" class="wa-del-btn" data-chat-action="trash" data-id="' + safeRealId + '">Hapus</button>';
+          (savedRow.isLocalSentP2p ? '' : '<button type="button" class="wa-del-btn" data-chat-action="trash" data-id="' + safeRealId + '">Hapus</button>');
       }
       metaAct.removeAttribute('id');
     }
@@ -1162,7 +1683,11 @@
     }
     if (activePending > 0) {
       var avg = Math.round(sumPct / activePending);
-      sub.textContent = 'Sinkronisasi cloud ' + avg + '% (' + activePending + ' berkas)...';
+      sub.textContent = (isP2pReady() ? '\u26A1 Kirim Lokal ' : 'Sinkronisasi cloud ') + avg + '% (' + activePending + ' berkas)...';
+    } else if (state.p2pState === 'connected') {
+      sub.textContent = '\u26A1 Terhubung Lokal (Hotspot/Wi-Fi \u2022 0 Kuota Data)';
+    } else if (state.p2pState === 'pairing') {
+      sub.textContent = 'Ketuk \u26A1 Lokal di HP satunya (Hotspot/Wi-Fi sama)...';
     } else {
       sub.textContent = 'Foto \u2022 Video \u2022 HD \u2022 File';
     }
@@ -1220,8 +1745,9 @@
         created_at: new Date().toISOString()
       };
 
-      if (f.size > MAX_UPLOAD_BYTES) {
-        pObj.error = 'Melebihi 50 MB';
+      var maxAllowed = isP2pReady() ? MAX_P2P_BYTES : MAX_UPLOAD_BYTES;
+      if (f.size > maxAllowed) {
+        pObj.error = isP2pReady() ? 'Melebihi 250 MB' : 'Melebihi 50 MB';
       } else {
         queue.push(pObj);
       }
@@ -1267,6 +1793,36 @@
       prepareFn(pItem.file, function (finalBlob) {
         var finalMime = (finalBlob && finalBlob.type) ? finalBlob.type : pItem.mime_type;
         var finalSize = finalBlob ? finalBlob.size : pItem.size;
+
+        // JALUR CEPAT 0 KUOTA: Jika Mode Lokal (Tethering/Wi-Fi P2P) sedang aktif, kirim langsung antar-HP tanpa lewat Cloud!
+        if (isP2pReady()) {
+          pItem.keepLocalUrl = true;
+          streamBlobOverP2p(pItem, finalBlob, finalMime, function (pct) {
+            pItem.progress = pct;
+            updateHeaderSyncStatus();
+            var ovElP = $('ov-pct-' + pItem.id);
+            if (ovElP) {
+              ovElP.textContent = '\u26A1 ' + pct + '%';
+            }
+            var docSubP = $('doc-sub-' + pItem.id);
+            if (docSubP) {
+              docSubP.textContent = '\u26A1 Kirim Lokal ' + pct + '%...';
+            }
+          })
+            .then(function (localSaved) {
+              finalizeBubbleInPlace(pItem.id, pItem, localSaved);
+              removePendingById(pItem.id);
+              updateHeaderSyncStatus();
+              runNext();
+            })
+            .catch(function (errP) {
+              markBubbleError(pItem, errP && errP.message ? errP.message : 'Gagal kirim lokal');
+              updateHeaderSyncStatus();
+              runNext();
+            });
+          return;
+        }
+
         var modePrefix = pItem.mode === 'hd' ? 'hd_' : (pItem.mode === 'doc' ? 'doc_' : 'std_');
         var prefix = (pItem.unmirrorVideo ? 'unmir_' : '') + modePrefix;
         var storagePath = prefix + Date.now() + '_' + Math.floor(Math.random() * 10000) + '_' + sanitizeFileName(pItem.name);
@@ -1354,6 +1910,31 @@
     state.pendingUploads.push(pObj);
     appendBubbleToDom(pObj, true);
     scrollChatToBottom();
+
+    // Jika Mode Lokal Tethering aktif, kirim teks langsung antar-HP dalam <5ms tanpa kuota!
+    if (isP2pReady()) {
+      var localTxtId = 'p2p_txt_' + Date.now();
+      try {
+        state.p2pChannel.send(JSON.stringify({
+          kind: 'text',
+          id: localTxtId,
+          caption: pObj.caption,
+          created_at: pObj.created_at
+        }));
+        finalizeBubbleInPlace(tempId, pObj, {
+          id: localTxtId,
+          name: 'Pesan',
+          mime_type: 'text/plain',
+          size: 0,
+          caption: pObj.caption,
+          storage_path: TEXT_MARKER_PATH,
+          created_at: pObj.created_at,
+          isLocalSentP2p: true
+        });
+        removePendingById(tempId);
+      } catch (eP2p) {}
+      return;
+    }
 
     sbRest(TABLE_NAME, {
       method: 'POST',
@@ -1537,7 +2118,7 @@
         var activeCount = 0;
         var trashCount = 0;
         for (var i = 0; i < list.length; i++) {
-          if (list[i].storage_path === TEXT_MARKER_PATH) {
+          if (list[i].storage_path === TEXT_MARKER_PATH || list[i].storage_path === RTC_SIGNAL_PATH) {
             continue;
           }
           used += Number(list[i].size) || 0;
@@ -1585,7 +2166,7 @@
     setStatus('gallery-status', 'Memuat galeri...');
 
     var isTrash = state.tab === 'trash';
-    sbRest(TABLE_NAME + '?trashed=eq.' + (isTrash ? 'true' : 'false') + '&storage_path=neq.' + encodeURIComponent(TEXT_MARKER_PATH) + '&order=created_at.desc&limit=40')
+    sbRest(TABLE_NAME + '?trashed=eq.' + (isTrash ? 'true' : 'false') + '&storage_path=not.in.(' + encodeURIComponent('"' + TEXT_MARKER_PATH + '","' + RTC_SIGNAL_PATH + '"') + ')&order=created_at.desc&limit=40')
       .then(function (rows) {
         state.items = rows || [];
         setStatus('gallery-status', '');
@@ -1669,6 +2250,9 @@
   }
 
   function findAnyItemById(id) {
+    if (state.localRxMap[id]) {
+      return state.localRxMap[id];
+    }
     var i;
     for (i = 0; i < state.chatItems.length; i++) {
       if (state.chatItems[i].id === id) {
@@ -1688,11 +2272,11 @@
     if (!item) {
       return;
     }
-    var fileUrl = getPublicUrl(item.storage_path);
+    var fileUrl = item.localBlobUrl ? item.localBlobUrl : getPublicUrl(item.storage_path);
     var mime = String(item.mime_type || '');
     var isImage = mime.indexOf('image/') === 0;
     var isVideo = mime.indexOf('video/') === 0;
-    var unmir = isItemUnmirrored(item);
+    var unmir = !!item.unmirrorVideo || isItemUnmirrored(item);
 
     $('modal-title').textContent = item.name || 'Preview';
     $('modal-loading').className = 'muted-text hidden';
@@ -1709,18 +2293,20 @@
     $('btn-modal-drive').className = 'btn btn-secondary modal-action hidden';
     $('preview-modal').className = 'modal';
 
-    if (isSafeHttpsUrl(fileUrl)) {
-      $('btn-modal-drive').href = fileUrl;
-      $('btn-modal-drive').className = 'btn btn-secondary modal-action';
-      $('btn-modal-download').href = fileUrl + '?download=' + encodeURIComponent(item.name || 'bridge6-file');
+    if (isSafeMediaSrc(fileUrl)) {
+      if (isSafeHttpsUrl(fileUrl)) {
+        $('btn-modal-drive').href = fileUrl;
+        $('btn-modal-drive').className = 'btn btn-secondary modal-action';
+      }
+      $('btn-modal-download').href = item.localBlobUrl ? fileUrl : (fileUrl + '?download=' + encodeURIComponent(item.name || 'bridge6-file'));
       $('btn-modal-download').setAttribute('download', item.name || 'bridge6-file');
       $('btn-modal-download').className = 'btn btn-wa-green modal-action';
     }
 
-    if (isImage && isSafeHttpsUrl(fileUrl)) {
+    if (isImage && isSafeMediaSrc(fileUrl)) {
       imgEl.src = fileUrl;
       imgEl.className = 'modal-img';
-    } else if (isVideo && isSafeHttpsUrl(fileUrl)) {
+    } else if (isVideo && isSafeMediaSrc(fileUrl)) {
       vidEl.src = fileUrl;
       vidEl.className = unmir ? 'modal-video unmirrored-media' : 'modal-video';
     } else {
@@ -1797,6 +2383,10 @@
   /* ==================== EVENT BINDINGS ==================== */
 
   function bindEvents() {
+    $('btn-p2p-toggle').addEventListener('click', function () {
+      toggleP2pMode();
+    });
+
     $('btn-chat-sync').addEventListener('click', function () {
       if (state.page === 'chat') {
         loadChat(true);

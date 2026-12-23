@@ -11,7 +11,7 @@
   <title>Bridge6 Chat &amp; Galeri</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=22">
+  <link rel="stylesheet" href="style.css?v=24">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -27,6 +27,7 @@
             </div>
           </div>
           <div class="wa-header-right">
+            <button id="btn-p2p-toggle" type="button" class="btn-small btn-p2p" title="Hubungkan langsung lewat Hotspot Tethering / Wi-Fi Lokal tanpa makan kuota">&#9889; Lokal</button>
             <button id="btn-chat-sync" type="button" class="icon-top-btn" title="Segarkan">
               <svg viewBox="0 0 24 24" class="svg-icon" aria-hidden="true"><path d="M17.65 6.35A7.95 7.95 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
             </button>
@@ -175,9 +176,9 @@
           <div class="card">
             <h2 class="card-title">Mode Kirim Bridge6 (Ala WA)</h2>
             <p class="muted-text">
-              &bull; <strong>Kamera Depan Anti-Mirror:</strong> foto &amp; video kamera depan langsung tidak mirror (hasil tetap sama seperti tampilan layar).<br>
-              &bull; <strong>Foto/Video Standar &amp; HD:</strong> pilih hemat kuota atau 100% asli dengan tanda <strong>HD</strong>.<br>
-              &bull; <strong>File / Dokumen:</strong> kirim berkas apa pun utuh (maks 50 MB/file).
+              &bull; <strong>&#9889; Mode Lokal (Hotspot Tethering 0 Data):</strong> sambungkan 1 HP ke Hotspot HP satunya lalu ketuk tombol <strong>&#9889; Lokal</strong> di kedua HP. Foto &amp; video besar terkirim langsung lewat Wi-Fi lokal (kecepatan tinggi, <strong>0 kuota data</strong>)!<br>
+              &bull; <strong>Kamera Depan Anti-Mirror:</strong> foto &amp; video kamera depan langsung tidak mirror.<br>
+              &bull; <strong>Foto/Video Standar, HD &amp; File:</strong> kirim ke cloud kapan saja.
             </p>
             <div class="quick-actions">
               <button type="button" class="btn btn-wa-green btn-block quick-btn" data-go="chat">Buka Ruang Chat WA</button>
@@ -301,6 +302,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=23"></script>
+  <script src="app.js?v=24"></script>
 </body>
 </html>

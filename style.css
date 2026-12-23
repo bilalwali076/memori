@@ -136,6 +136,50 @@ html, body {
   color: #00a884 !important;
 }
 
+.btn-p2p {
+  margin-left: 0;
+  margin-right: 4px;
+  padding: 5px 9px;
+  font-size: 11px;
+  border-color: #3b4a54;
+  color: #cbd5e1;
+}
+
+.btn-p2p.pairing {
+  border-color: #f59e0b;
+  color: #fbbf24;
+}
+
+.btn-p2p.connected {
+  background-color: #00a884;
+  border-color: #00a884;
+  color: #0b141a;
+  font-weight: 800;
+}
+
+/* Incoming P2P Bubble (rata kiri ala WA chat masuk) */
+.wa-row-in {
+  margin-bottom: 8px;
+  text-align: left;
+}
+
+.wa-row-in .wa-bubble {
+  background-color: #1f2c34;
+  border-radius: 0 10px 10px 10px;
+}
+
+.wa-p2p-tag {
+  display: inline-block;
+  background-color: rgba(0, 168, 132, 0.22);
+  color: #5eead4;
+  border: 1px solid rgba(0, 168, 132, 0.5);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 700;
+  margin-right: 4px;
+}
+
 /* Main Content */
 .content {
   padding: 66px 12px 92px;

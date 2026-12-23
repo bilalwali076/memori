@@ -1,10 +1,12 @@
-var CACHE_NAME = 'bridge6-native-v23';
+var CACHE_NAME = 'bridge6-native-v24';
 var ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
-  './manifest.json'
+  './manifest.json',
+  './icon-192.png',
+  './icon-512.png'
 ];
 
 self.addEventListener('install', function (event) {
@@ -57,7 +59,7 @@ self.addEventListener('fetch', function (event) {
         return networkRes;
       })
       .catch(function () {
-        return caches.match(req).then(function (cached) {
+        return caches.match(req, { ignoreSearch: true }).then(function (cached) {
           return cached || caches.match('./index.html');
         });
       })
