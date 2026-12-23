@@ -45,6 +45,7 @@
     p2pTargetId: '',
     p2pSeenSignals: {},
     p2pRxCurrent: null,
+    currentModalItem: null,
     deferredPrompt: null
   };
 
@@ -809,6 +810,162 @@
     return /Android/i.test(navigator.userAgent || '');
   }
 
+  function isIosDevice() {
+    return /iPad|iPhone|iPod/i.test(navigator.userAgent || '');
+  }
+
+  /* ==================== SIMPAN LANGSUNG KE GALERI HP (ANDROID & IPHONE) ==================== */
+
+  function buildGalleryFileInfo(item) {
+    var rawName = String(item.name || ('Bridge6_' + Date.now()));
+    var mime = String(item.mime_type || 'application/octet-stream');
+    var cleanBase = rawName.replace(/\.[^/.]+$/, '') || ('Bridge6_' + Date.now());
+
+    if (mime.indexOf('image/png') === 0) {
+      return { fileName: cleanBase + '.png', mimeType: 'image/png' };
+    }
+    if (mime.indexOf('image/webp') === 0) {
+      return { fileName: cleanBase + '.webp', mimeType: 'image/webp' };
+    }
+    if (mime.indexOf('image/gif') === 0) {
+      return { fileName: cleanBase + '.gif', mimeType: 'image/gif' };
+    }
+    if (mime.indexOf('image/') === 0) {
+      return { fileName: cleanBase + '.jpg', mimeType: 'image/jpeg' };
+    }
+    if (mime.indexOf('video/') === 0) {
+      // Di Android, video .MOV dari iPhone 6 (H.264) disimpan sebagai .mp4 agar langsung muncul di aplikasi Galeri Android!
+      if (!isIosDevice() && (mime === 'video/quicktime' || /\.mov$/i.test(rawName))) {
+        return { fileName: cleanBase + '.mp4', mimeType: 'video/mp4' };
+      }
+      if (mime.indexOf('webm') !== -1) {
+        return { fileName: cleanBase + '.webm', mimeType: 'video/webm' };
+      }
+      var hasVidExt = /\.(mp4|mov|m4v|3gp)$/i.test(rawName);
+      return { fileName: hasVidExt ? rawName : (cleanBase + '.mp4'), mimeType: mime };
+    }
+    return { fileName: rawName, mimeType: mime };
+  }
+
+  function xhrFetchBlob(url, onProgress) {
+    return new Promise(function (resolve, reject) {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', url, true);
+      xhr.responseType = 'blob';
+      xhr.onprogress = function (evt) {
+        if (onProgress && evt.lengthComputable && evt.total > 0) {
+          onProgress(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
+        }
+      };
+      xhr.onload = function () {
+        if (xhr.status >= 200 && xhr.status < 300 && xhr.response) {
+          resolve(xhr.response);
+        } else {
+          reject(new Error('Gagal mengunduh berkas (HTTP ' + xhr.status + ')'));
+        }
+      };
+      xhr.onerror = function () {
+        reject(new Error('Koneksi terputus saat menyimpan.'));
+      };
+      xhr.send();
+    });
+  }
+
+  function triggerBlobDownload(blob, fileName) {
+    var blobUrl = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.style.display = 'none';
+    a.href = blobUrl;
+    a.setAttribute('download', fileName);
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {
+      if (a.parentNode) {
+        a.parentNode.removeChild(a);
+      }
+      try { URL.revokeObjectURL(blobUrl); } catch (e) {}
+    }, 20000);
+  }
+
+  function saveMediaToGallery(item, btnEl) {
+    if (!item) {
+      return;
+    }
+    var srcUrl = item.localBlobUrl ? item.localBlobUrl : getPublicUrl(item.storage_path);
+    if (!isSafeMediaSrc(srcUrl)) {
+      return;
+    }
+
+    var mime = String(item.mime_type || '');
+    var isImg = mime.indexOf('image/') === 0;
+    var info = buildGalleryFileInfo(item);
+
+    // Cek dukungan iOS modern (iOS 15+ Web Share Files -> "Save Image / Save Video" langsung ke Foto iPhone)
+    var canIosShareFiles = false;
+    if (isIosDevice() && navigator.share && navigator.canShare) {
+      try {
+        var testFile = makeFile(new Blob(['x'], { type: info.mimeType }), info.fileName, info.mimeType);
+        canIosShareFiles = !!(testFile instanceof File && navigator.canShare({ files: [testFile] }));
+      } catch (eShareCheck) {
+        canIosShareFiles = false;
+      }
+    }
+
+    // Khusus iPhone 6 (iOS 12): Safari iOS 12 tidak mengizinkan web menulis diam-diam ke Rol Kamera tanpa tekan-tahan "Save Image"
+    if (isIosDevice() && !canIosShareFiles) {
+      if (isImg) {
+        openPreviewModal(item.id, true);
+      } else if (isSafeHttpsUrl(srcUrl)) {
+        window.open(srcUrl + '?download=' + encodeURIComponent(info.fileName), '_blank');
+      }
+      return;
+    }
+
+    var origLabel = btnEl ? btnEl.innerHTML : '';
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = 'Menyimpan...';
+    }
+
+    xhrFetchBlob(srcUrl, function (pct) {
+      if (btnEl) {
+        btnEl.textContent = 'Menyimpan ' + pct + '%...';
+      }
+    })
+      .then(function (rawBlob) {
+        var typedBlob = new Blob([rawBlob], { type: info.mimeType });
+
+        if (canIosShareFiles) {
+          var shareFile = makeFile(typedBlob, info.fileName, info.mimeType);
+          return navigator.share({ files: [shareFile], title: info.fileName }).then(function () {
+            if (btnEl) {
+              btnEl.disabled = false;
+              btnEl.textContent = '\u2713 Masuk Galeri';
+              setTimeout(function () { btnEl.innerHTML = origLabel; }, 2500);
+            }
+          });
+        }
+
+        // Android & Desktop: simpan via same-origin Blob dengan ekstensi bersih (.jpg/.png/.mp4) agar langsung terindeks di Galeri!
+        triggerBlobDownload(typedBlob, info.fileName);
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = '\u2713 Masuk Galeri';
+          setTimeout(function () { btnEl.innerHTML = origLabel; }, 2800);
+        }
+      })
+      .catch(function () {
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.innerHTML = origLabel;
+        }
+        // Fallback aman jika XHR blob gagal
+        if (isSafeHttpsUrl(srcUrl)) {
+          window.open(srcUrl + '?download=' + encodeURIComponent(info.fileName), '_blank');
+        }
+      });
+  }
+
   function hasGetUserMedia() {
     return !!(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
   }
@@ -1342,7 +1499,7 @@
               (isPending && !item.error ? ('Mengirim ' + (item.progress || 5) + '%...') : (sizeStr + ' \u2022 ' + ext + ' \u2022 File Asli')) +
             '</div>' +
           '</div>' +
-          (dlUrl ? '<a class="wa-doc-dl" id="doc-dl-' + id + '" href="' + escapeHtml(dlUrl) + '" download="' + name + '" onclick="event.stopPropagation();" title="Unduh">&#8595;</a>' : '<span class="wa-doc-dl" id="doc-dl-' + id + '">&#8593;</span>') +
+          (dlUrl ? '<button type="button" class="wa-doc-dl" id="doc-dl-' + id + '" data-chat-action="save-gallery" data-id="' + id + '" title="Simpan ke Perangkat">&#8595;</button>' : '<span class="wa-doc-dl" id="doc-dl-' + id + '">&#8593;</span>') +
         '</div>';
     } else if (isImg) {
       var imgBadges = (p2pBadge || mode === 'hd')
@@ -1388,7 +1545,7 @@
           (rawCaption ? '<div class="wa-caption">' + linkifyText(rawCaption) + '</div>' : '') +
           '<div class="wa-meta">' +
             '<div class="wa-meta-actions" id="meta-act-' + id + '">' +
-              (dlUrl ? '<a href="' + escapeHtml(dlUrl) + '" download="' + name + '">&#8595; Unduh (' + sizeStr + ')</a>' : '<span>' + sizeStr + '</span>') +
+              (dlUrl ? '<button type="button" class="wa-save-btn" data-chat-action="save-gallery" data-id="' + id + '">&#8595; Simpan Galeri (' + sizeStr + ')</button>' : '<span>' + sizeStr + '</span>') +
               (!isPending && !item.isIncomingP2p && !item.isLocalSentP2p ? '<button type="button" class="wa-del-btn" data-chat-action="trash" data-id="' + id + '">Hapus</button>' : '') +
             '</div>' +
             '<div class="wa-meta-right" id="meta-rt-' + id + '">' +
@@ -1447,14 +1604,14 @@
     }
     var docDl = $('doc-dl-' + tempId);
     if (docDl && docDl.parentNode) {
-      var aTag = document.createElement('a');
-      aTag.className = 'wa-doc-dl';
-      aTag.href = dlUrl;
-      aTag.setAttribute('download', savedRow.name || 'file');
-      aTag.setAttribute('title', 'Unduh');
-      aTag.onclick = function (ev) { ev.stopPropagation(); };
-      aTag.innerHTML = '&#8595;';
-      docDl.parentNode.replaceChild(aTag, docDl);
+      var bTag = document.createElement('button');
+      bTag.type = 'button';
+      bTag.className = 'wa-doc-dl';
+      bTag.setAttribute('data-chat-action', 'save-gallery');
+      bTag.setAttribute('data-id', realId);
+      bTag.setAttribute('title', 'Simpan ke Perangkat');
+      bTag.innerHTML = '&#8595;';
+      docDl.parentNode.replaceChild(bTag, docDl);
     }
 
     // Jika gambar memakai blob URL lokal, preload URL publik di belakang layar sebelum menukar src agar 0 kedip & memori bersih.
@@ -1491,7 +1648,7 @@
         metaAct.innerHTML = savedRow.isLocalSentP2p ? '' : '<button type="button" class="wa-del-btn" data-chat-action="delete-text" data-id="' + safeRealId + '">Hapus</button>';
       } else {
         metaAct.innerHTML =
-          '<a href="' + escapeHtml(dlUrl) + '" download="' + safeName + '">&#8595; Unduh (' + sizeStr + ')</a>' +
+          '<button type="button" class="wa-save-btn" data-chat-action="save-gallery" data-id="' + safeRealId + '">&#8595; Simpan Galeri (' + sizeStr + ')</button>' +
           (savedRow.isLocalSentP2p ? '' : '<button type="button" class="wa-del-btn" data-chat-action="trash" data-id="' + safeRealId + '">Hapus</button>');
       }
       metaAct.removeAttribute('id');
@@ -2267,11 +2424,12 @@
     return null;
   }
 
-  function openPreviewModal(id) {
+  function openPreviewModal(id, highlightIosTip) {
     var item = findAnyItemById(id);
     if (!item) {
       return;
     }
+    state.currentModalItem = item;
     var fileUrl = item.localBlobUrl ? item.localBlobUrl : getPublicUrl(item.storage_path);
     var mime = String(item.mime_type || '');
     var isImage = mime.indexOf('image/') === 0;
@@ -2283,12 +2441,14 @@
 
     var imgEl = $('modal-img');
     var vidEl = $('modal-video');
+    var iosTip = $('modal-ios-tip');
     imgEl.className = 'modal-img hidden';
     imgEl.removeAttribute('src');
     vidEl.pause();
     vidEl.className = 'modal-video hidden';
     vidEl.removeAttribute('src');
     $('modal-note').className = 'modal-note hidden';
+    iosTip.className = 'ios-save-tip hidden';
     $('btn-modal-download').className = 'btn btn-wa-green modal-action hidden';
     $('btn-modal-drive').className = 'btn btn-secondary modal-action hidden';
     $('preview-modal').className = 'modal';
@@ -2298,14 +2458,18 @@
         $('btn-modal-drive').href = fileUrl;
         $('btn-modal-drive').className = 'btn btn-secondary modal-action';
       }
-      $('btn-modal-download').href = item.localBlobUrl ? fileUrl : (fileUrl + '?download=' + encodeURIComponent(item.name || 'bridge6-file'));
-      $('btn-modal-download').setAttribute('download', item.name || 'bridge6-file');
-      $('btn-modal-download').className = 'btn btn-wa-green modal-action';
+      if (!(isIosDevice() && isImage && !navigator.canShare)) {
+        $('btn-modal-download').innerHTML = '&#8595; Simpan ke Galeri';
+        $('btn-modal-download').className = 'btn btn-wa-green modal-action';
+      }
     }
 
     if (isImage && isSafeMediaSrc(fileUrl)) {
       imgEl.src = fileUrl;
       imgEl.className = 'modal-img';
+      if (isIosDevice() || highlightIosTip) {
+        iosTip.className = 'ios-save-tip';
+      }
     } else if (isVideo && isSafeMediaSrc(fileUrl)) {
       vidEl.src = fileUrl;
       vidEl.className = unmir ? 'modal-video unmirrored-media' : 'modal-video';
@@ -2605,8 +2769,11 @@
         var act = el.getAttribute ? el.getAttribute('data-chat-action') : null;
         if (act) {
           var id = el.getAttribute('data-id');
-          if (act === 'preview') {
-            openPreviewModal(id);
+          if (act === 'save-gallery') {
+            e.stopPropagation();
+            saveMediaToGallery(findAnyItemById(id), el);
+          } else if (act === 'preview') {
+            openPreviewModal(id, false);
           } else if (act === 'trash') {
             if (window.confirm('Pindahkan media/berkas ini ke Sampah Bridge6?')) {
               var bDom = $('bubble-' + id);
@@ -2731,6 +2898,11 @@
       }
     });
 
+    $('btn-modal-download').addEventListener('click', function () {
+      if (state.currentModalItem) {
+        saveMediaToGallery(state.currentModalItem, this);
+      }
+    });
     $('btn-modal-close').addEventListener('click', closePreviewModal);
     $('modal-backdrop').addEventListener('click', closePreviewModal);
 

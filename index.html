@@ -11,7 +11,7 @@
   <title>Bridge6 Chat &amp; Galeri</title>
   <link rel="manifest" href="manifest.json">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="style.css?v=24">
+  <link rel="stylesheet" href="style.css?v=25">
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -282,8 +282,9 @@
           <video id="modal-video" class="modal-video hidden" controls playsinline webkit-playsinline></video>
           <div id="modal-note" class="modal-note hidden"></div>
         </div>
+        <div id="modal-ios-tip" class="ios-save-tip hidden">Tekan &amp; tahan foto di atas selama 1 detik &rarr; pilih <strong>Simpan Gambar (Save Image)</strong> agar langsung masuk Galeri Foto iPhone.</div>
         <div class="modal-footer clearfix">
-          <a id="btn-modal-download" class="btn btn-wa-green modal-action hidden" href="#" download>Unduh</a>
+          <button id="btn-modal-download" type="button" class="btn btn-wa-green modal-action hidden">&#8595; Simpan ke Galeri</button>
           <a id="btn-modal-drive" class="btn btn-secondary modal-action hidden" href="#" target="_blank" rel="noopener noreferrer">Buka File</a>
         </div>
       </div>
@@ -302,6 +303,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=24"></script>
+  <script src="app.js?v=25"></script>
 </body>
 </html>
