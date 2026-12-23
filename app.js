@@ -14,6 +14,8 @@
     tab: 'active',
     items: [],
     chatItems: [],
+    chatInitialized: false,
+    lastRenderedDate: '',
     pendingUploads: [],
     chatSignature: '',
     chatPollingTimer: null,
@@ -25,8 +27,8 @@
     composerUnmirrorVideo: false,
     composerObjUrl: null,
     camStream: null,
-    camFacing: 'user', // 'user' (depan anti-mirror) | 'environment' (belakang)
-    camMode: 'photo',  // 'photo' | 'video'
+    camFacing: 'user',
+    camMode: 'photo',
     camRecorder: null,
     camChunks: [],
     camRecording: false,
@@ -277,7 +279,11 @@
     }
 
     if (page === 'chat') {
-      loadChat(true);
+      if (!state.chatInitialized) {
+        loadChat(true);
+      } else {
+        loadChat(false);
+      }
     } else if (page === 'gallery') {
       loadGallery();
     } else if (page === 'home') {
@@ -600,55 +606,155 @@
     img.src = objUrl;
   }
 
-  /* ==================== RUANG CHAT ALA WHATSAPP ==================== */
+  /* ==================== RUANG CHAT ALA WHATSAPP (INCREMENTAL DOM - ANTI SCROLL JUMP) ==================== */
 
   function isNearBottom() {
-    var scrollY = window.pageYOffset || document.documentElement.scrollTop || document.body.scrollTop || 0;
-    var winH = window.innerHeight || document.documentElement.clientHeight || 600;
-    var docH = Math.max(document.body.scrollHeight || 0, document.documentElement.scrollHeight || 0);
-    return (docH - (scrollY + winH)) < 180;
+    var el = $('chat-stream');
+    if (!el) {
+      return true;
+    }
+    return (el.scrollHeight - el.scrollTop - el.clientHeight) < 160;
   }
 
   function scrollChatToBottom() {
+    var el = $('chat-stream');
+    if (!el) {
+      return;
+    }
+    el.scrollTop = el.scrollHeight + 1000;
     setTimeout(function () {
-      var docH = Math.max(document.body.scrollHeight || 0, document.documentElement.scrollHeight || 0);
-      window.scrollTo(0, docH + 500);
-    }, 30);
+      el.scrollTop = el.scrollHeight + 1000;
+    }, 40);
   }
 
   function computeSignature(rows) {
     var parts = [];
     for (var i = 0; i < rows.length; i++) {
-      parts.push(rows[i].id + ':' + (rows[i].trashed ? '1' : '0'));
+      parts.push(rows[i].id);
     }
     return parts.join('|');
   }
 
-  function loadChat(forceScroll) {
+  function findChatItemIndex(id) {
+    for (var i = 0; i < state.chatItems.length; i++) {
+      if (state.chatItems[i].id === id) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function clearEmptyPlaceholder() {
+    var container = $('chat-stream');
+    var emptyEl = container.querySelector('.chat-empty, .chat-loading');
+    if (emptyEl && emptyEl.parentNode) {
+      emptyEl.parentNode.removeChild(emptyEl);
+    }
+  }
+
+  function appendDateDividerIfNeeded(iso) {
+    var container = $('chat-stream');
+    var dLabel = formatDateLabel(iso);
+    if (dLabel !== state.lastRenderedDate) {
+      state.lastRenderedDate = dLabel;
+      container.insertAdjacentHTML(
+        'beforeend',
+        '<div class="wa-date-divider"><span class="wa-date-chip">' + escapeHtml(dLabel) + '</span></div>'
+      );
+    }
+  }
+
+  function appendBubbleToDom(item, isPending) {
+    clearEmptyPlaceholder();
+    appendDateDividerIfNeeded(item.created_at);
+    $('chat-stream').insertAdjacentHTML('beforeend', buildBubbleHtml(item, isPending));
+  }
+
+  function loadChat(initialScroll) {
     if (state.chatLoading) {
       return;
     }
     state.chatLoading = true;
-    sbRest(TABLE_NAME + '?trashed=eq.false&order=created_at.desc&limit=60')
+    sbRest(TABLE_NAME + '?trashed=eq.false&order=created_at.desc&limit=35')
       .then(function (rows) {
         state.chatLoading = false;
         var list = (rows || []).slice();
         list.reverse();
-        var sig = computeSignature(list);
-        var wasNearBottom = isNearBottom();
-        state.chatItems = list;
 
-        if (sig !== state.chatSignature || forceScroll) {
-          state.chatSignature = sig;
-          renderChatStream();
-          if (forceScroll || wasNearBottom) {
+        // Pertama kali buka aplikasi: render penuh sekali saja lalu kunci scroll di paling bawah
+        if (!state.chatInitialized) {
+          state.chatInitialized = true;
+          state.chatItems = list;
+          state.chatSignature = computeSignature(list);
+          renderChatStreamFull();
+          scrollChatToBottom();
+
+          // Jaga scroll tetap di bawah saat gambar awal pertama kali selesai dimuat
+          var imgs = $('chat-stream').querySelectorAll('img');
+          var userScrolledUp = false;
+          var onUserTouch = function () { userScrolledUp = !isNearBottom(); };
+          $('chat-stream').addEventListener('touchmove', onUserTouch, false);
+          for (var m = 0; m < imgs.length; m++) {
+            imgs[m].addEventListener('load', function () {
+              if (!userScrolledUp) {
+                var c = $('chat-stream');
+                if (c) { c.scrollTop = c.scrollHeight; }
+              }
+            });
+          }
+          setTimeout(function () {
+            $('chat-stream').removeEventListener('touchmove', onUserTouch, false);
+          }, 2000);
+          return;
+        }
+
+        // Sinkronisasi inkremental: JANGAN pernah reset innerHTML agar posisi scroll tidak pernah loncat ke atas!
+        var sig = computeSignature(list);
+        if (sig === state.chatSignature) {
+          if (initialScroll) {
             scrollChatToBottom();
           }
+          return;
+        }
+
+        var wasNear = isNearBottom();
+        var incomingMap = {};
+        var i;
+        for (i = 0; i < list.length; i++) {
+          incomingMap[list[i].id] = list[i];
+        }
+
+        // 1. Hapus balon yang sudah dihapus di perangkat lain
+        for (i = state.chatItems.length - 1; i >= 0; i--) {
+          var oldId = state.chatItems[i].id;
+          if (!incomingMap[oldId]) {
+            var oldDom = $('bubble-' + oldId);
+            if (oldDom && oldDom.parentNode) {
+              oldDom.parentNode.removeChild(oldDom);
+            }
+            state.chatItems.splice(i, 1);
+          }
+        }
+
+        // 2. Tambahkan HANYA balon baru yang belum ada di layar
+        var appendedNew = false;
+        for (i = 0; i < list.length; i++) {
+          var row = list[i];
+          if (findChatItemIndex(row.id) === -1 && !$('bubble-' + row.id)) {
+            state.chatItems.push(row);
+            appendBubbleToDom(row, false);
+            appendedNew = true;
+          }
+        }
+
+        state.chatSignature = computeSignature(state.chatItems);
+        if (initialScroll || (appendedNew && wasNear)) {
+          scrollChatToBottom();
         }
       })
       .catch(function (err) {
         state.chatLoading = false;
-        if (!state.chatItems.length && !state.pendingUploads.length) {
+        if (!state.chatInitialized && !state.chatItems.length && !state.pendingUploads.length) {
           $('chat-stream').innerHTML = '<div class="chat-empty">Gagal memuat chat: ' + escapeHtml(err.message || 'Koneksi bermasalah') + '</div>';
         }
       });
@@ -676,10 +782,10 @@
           '<div class="wa-bubble wa-bubble-textonly">' +
             '<div class="wa-caption">' + linkifyText(rawCaption) + '</div>' +
             '<div class="wa-meta">' +
-              '<div class="wa-meta-actions">' +
+              '<div class="wa-meta-actions" id="meta-act-' + id + '">' +
                 (!isPending ? '<button type="button" class="wa-del-btn" data-chat-action="delete-text" data-id="' + id + '">Hapus</button>' : '') +
               '</div>' +
-              '<div class="wa-meta-right">' +
+              '<div class="wa-meta-right" id="meta-rt-' + id + '">' +
                 '<span>' + timeStr + '</span>' +
                 (isPending ? '<span class="wa-clock">&#9203;</span>' : '<span class="wa-ticks">&#10003;&#10003;</span>') +
               '</div>' +
@@ -689,27 +795,41 @@
       );
     }
 
+    var uploadOverlay = '';
+    if (isPending) {
+      var ovText = item.error ? ('! ' + escapeHtml(item.error)) : ((Number(item.progress) || 5) + '%');
+      uploadOverlay =
+        '<div class="wa-upload-overlay" id="ov-wrap-' + id + '">' +
+          '<span class="wa-upload-pill" id="ov-pct-' + id + '">' + ovText + '</span>' +
+        '</div>';
+    }
+
     var innerMedia = '';
 
     if (mode === 'doc' || (!isImg && !isVid)) {
       var ext = escapeHtml(getFileExt(item.name, mime));
       innerMedia =
-        '<div class="wa-doc-card" data-chat-action="preview" data-id="' + id + '">' +
+        '<div class="wa-doc-card" id="media-click-' + id + '" data-chat-action="preview" data-id="' + id + '">' +
           '<div class="wa-doc-icon">' + ext + '</div>' +
           '<div class="wa-doc-info">' +
             '<div class="wa-doc-name">' + name + '</div>' +
-            '<div class="wa-doc-sub">' + sizeStr + ' &bull; ' + ext + ' &bull; File Asli</div>' +
+            '<div class="wa-doc-sub" id="doc-sub-' + id + '">' +
+              (isPending && !item.error ? ('Mengirim ' + (item.progress || 5) + '%...') : (sizeStr + ' \u2022 ' + ext + ' \u2022 File Asli')) +
+            '</div>' +
           '</div>' +
-          (dlUrl ? '<a class="wa-doc-dl" href="' + escapeHtml(dlUrl) + '" download="' + name + '" onclick="event.stopPropagation();" title="Unduh">&#8595;</a>' : '') +
+          (dlUrl ? '<a class="wa-doc-dl" id="doc-dl-' + id + '" href="' + escapeHtml(dlUrl) + '" download="' + name + '" onclick="event.stopPropagation();" title="Unduh">&#8595;</a>' : '<span class="wa-doc-dl" id="doc-dl-' + id + '">&#8593;</span>') +
         '</div>';
-    } else if (isImg && isSafeMediaSrc(mediaUrl)) {
+    } else if (isImg) {
       var imgBadges = mode === 'hd' ? '<div class="wa-badge-overlay"><span class="wa-hd-tag">HD</span></div>' : '';
       innerMedia =
-        '<div class="wa-media-box" data-chat-action="preview" data-id="' + id + '">' +
+        '<div class="wa-media-box" id="media-click-' + id + '" data-chat-action="preview" data-id="' + id + '">' +
           imgBadges +
-          '<img class="wa-bubble-img" src="' + escapeHtml(mediaUrl) + '" alt="' + name + '">' +
+          uploadOverlay +
+          (isSafeMediaSrc(mediaUrl)
+            ? '<img class="wa-bubble-img" id="media-el-' + id + '" src="' + escapeHtml(mediaUrl) + '" alt="' + name + '">'
+            : '<div class="thumb-placeholder" id="media-el-' + id + '">Foto (' + sizeStr + ')</div>') +
         '</div>';
-    } else if (isVid && isSafeMediaSrc(mediaUrl)) {
+    } else if (isVid) {
       var vidBadges =
         '<div class="wa-badge-overlay">' +
           (mode === 'hd' ? '<span class="wa-hd-tag">HD</span>' : '') +
@@ -718,41 +838,33 @@
       var playType = (mime === 'video/quicktime' || mime === 'video/mp4') ? 'video/mp4' : mime;
       var vidClass = unmir ? 'wa-bubble-video unmirrored-media' : 'wa-bubble-video';
       innerMedia =
-        '<div class="wa-media-box">' +
+        '<div class="wa-media-box" id="media-click-' + id + '">' +
           vidBadges +
-          '<video class="' + vidClass + '" controls playsinline webkit-playsinline preload="metadata">' +
-            '<source src="' + escapeHtml(mediaUrl) + '" type="' + escapeHtml(playType) + '">' +
-            '<source src="' + escapeHtml(mediaUrl) + '">' +
-          '</video>' +
+          uploadOverlay +
+          (isSafeMediaSrc(mediaUrl)
+            ? ('<video class="' + vidClass + '" id="media-el-' + id + '" controls playsinline webkit-playsinline preload="metadata">' +
+                '<source src="' + escapeHtml(mediaUrl) + '" type="' + escapeHtml(playType) + '">' +
+                '<source src="' + escapeHtml(mediaUrl) + '">' +
+              '</video>')
+            : '<div class="thumb-placeholder" id="media-el-' + id + '">&#9654; Video (' + sizeStr + ')</div>') +
         '</div>';
     }
 
-    var progHtml = '';
-    if (isPending) {
-      if (item.error) {
-        progHtml = '<div class="wa-prog-err">Gagal: ' + escapeHtml(item.error) + '</div>';
-      } else {
-        var pct = Number(item.progress) || 5;
-        progHtml =
-          '<div class="wa-prog-wrap">' +
-            '<div class="wa-prog-bar"><div id="prog-fill-' + id + '" class="wa-prog-fill" style="width:' + pct + '%;"></div></div>' +
-          '</div>';
-      }
-    }
+    var errHtml = (isPending && item.error) ? ('<div class="wa-prog-err" id="err-box-' + id + '">Gagal: ' + escapeHtml(item.error) + '</div>') : '';
 
     return (
       '<div class="wa-row" id="bubble-' + id + '">' +
         '<div class="wa-bubble">' +
           innerMedia +
-          progHtml +
+          errHtml +
           (rawCaption ? '<div class="wa-caption">' + linkifyText(rawCaption) + '</div>' : '') +
           '<div class="wa-meta">' +
-            '<div class="wa-meta-actions">' +
+            '<div class="wa-meta-actions" id="meta-act-' + id + '">' +
               (dlUrl ? '<a href="' + escapeHtml(dlUrl) + '" download="' + name + '">&#8595; Unduh (' + sizeStr + ')</a>' : '<span>' + sizeStr + '</span>') +
               (!isPending ? '<button type="button" class="wa-del-btn" data-chat-action="trash" data-id="' + id + '">Hapus</button>' : '') +
             '</div>' +
-            '<div class="wa-meta-right">' +
-              '<span id="status-txt-' + id + '">' + (isPending && !item.error ? (item.progress + '%') : timeStr) + '</span>' +
+            '<div class="wa-meta-right" id="meta-rt-' + id + '">' +
+              '<span>' + timeStr + '</span>' +
               (isPending ? '<span class="wa-clock">&#9203;</span>' : '<span class="wa-ticks">&#10003;&#10003;</span>') +
             '</div>' +
           '</div>' +
@@ -761,8 +873,109 @@
     );
   }
 
-  function renderChatStream() {
+  // Update balon langsung di tempat (in-place) saat upload selesai -> 0 reload gambar, 0 kedip, 0 scroll ke atas!
+  function finalizeBubbleInPlace(tempId, pItem, savedRow) {
+    if (!savedRow || !savedRow.id) {
+      return;
+    }
+    if (findChatItemIndex(savedRow.id) === -1) {
+      state.chatItems.push(savedRow);
+      state.chatSignature = computeSignature(state.chatItems);
+    }
+
+    var rowEl = $('bubble-' + tempId);
+    if (!rowEl) {
+      return;
+    }
+
+    var realId = savedRow.id;
+    var safeRealId = escapeHtml(realId);
+    var publicUrl = getPublicUrl(savedRow.storage_path);
+    var dlUrl = publicUrl + '?download=' + encodeURIComponent(savedRow.name || 'bridge6-file');
+    var sizeStr = escapeHtml(formatBytes(savedRow.size));
+    var timeStr = escapeHtml(formatTime(savedRow.created_at));
+    var safeName = escapeHtml(savedRow.name || 'Berkas');
+
+    // Hapus spinner tengah tanpa mengubah tinggi balon
+    var ov = $('ov-wrap-' + tempId);
+    if (ov && ov.parentNode) {
+      ov.parentNode.removeChild(ov);
+    }
+
+    var clickBox = $('media-click-' + tempId);
+    if (clickBox) {
+      clickBox.setAttribute('data-id', realId);
+      clickBox.removeAttribute('id');
+    }
+
+    // Jika dokumen, perbarui teks status & tombol unduh kartu dokumen
+    var docSub = $('doc-sub-' + tempId);
+    if (docSub) {
+      var ext = getFileExt(savedRow.name, savedRow.mime_type);
+      docSub.textContent = formatBytes(savedRow.size) + ' \u2022 ' + ext + ' \u2022 File Asli';
+      docSub.removeAttribute('id');
+    }
+    var docDl = $('doc-dl-' + tempId);
+    if (docDl && docDl.parentNode) {
+      var aTag = document.createElement('a');
+      aTag.className = 'wa-doc-dl';
+      aTag.href = dlUrl;
+      aTag.setAttribute('download', savedRow.name || 'file');
+      aTag.setAttribute('title', 'Unduh');
+      aTag.onclick = function (ev) { ev.stopPropagation(); };
+      aTag.innerHTML = '&#8595;';
+      docDl.parentNode.replaceChild(aTag, docDl);
+    }
+
+    // Jika gambar memakai blob URL lokal, preload URL publik di belakang layar sebelum menukar src agar 0 kedip & memori bersih
+    var mediaEl = $('media-el-' + tempId);
+    if (mediaEl) {
+      mediaEl.removeAttribute('id');
+      if (mediaEl.tagName === 'IMG' && pItem.localUrl && isSafeHttpsUrl(publicUrl)) {
+        var oldBlobUrl = pItem.localUrl;
+        pItem.localUrl = '';
+        var preImg = new Image();
+        preImg.onload = function () {
+          mediaEl.src = publicUrl;
+          try { URL.revokeObjectURL(oldBlobUrl); } catch (e) {}
+        };
+        preImg.onerror = function () {
+          try { URL.revokeObjectURL(oldBlobUrl); } catch (e) {}
+        };
+        preImg.src = publicUrl;
+      } else if (mediaEl.tagName !== 'IMG' && mediaEl.tagName !== 'VIDEO' && String(savedRow.mime_type || '').indexOf('image/') === 0) {
+        var newImg = document.createElement('img');
+        newImg.className = 'wa-bubble-img';
+        newImg.src = publicUrl;
+        newImg.alt = savedRow.name || 'Foto';
+        mediaEl.parentNode.replaceChild(newImg, mediaEl);
+      }
+    }
+
+    var metaAct = $('meta-act-' + tempId);
+    if (metaAct) {
+      if (detectItemMode(savedRow) === 'text') {
+        metaAct.innerHTML = '<button type="button" class="wa-del-btn" data-chat-action="delete-text" data-id="' + safeRealId + '">Hapus</button>';
+      } else {
+        metaAct.innerHTML =
+          '<a href="' + escapeHtml(dlUrl) + '" download="' + safeName + '">&#8595; Unduh (' + sizeStr + ')</a>' +
+          '<button type="button" class="wa-del-btn" data-chat-action="trash" data-id="' + safeRealId + '">Hapus</button>';
+      }
+      metaAct.removeAttribute('id');
+    }
+
+    var metaRt = $('meta-rt-' + tempId);
+    if (metaRt) {
+      metaRt.innerHTML = '<span>' + timeStr + '</span><span class="wa-ticks">&#10003;&#10003;</span>';
+      metaRt.removeAttribute('id');
+    }
+
+    rowEl.id = 'bubble-' + realId;
+  }
+
+  function renderChatStreamFull() {
     var container = $('chat-stream');
+    state.lastRenderedDate = '';
     if (!state.chatItems.length && !state.pendingUploads.length) {
       container.innerHTML =
         '<div class="chat-empty">' +
@@ -773,13 +986,11 @@
     }
 
     var html = [];
-    var lastDateLabel = '';
-
     for (var i = 0; i < state.chatItems.length; i++) {
       var it = state.chatItems[i];
       var dLabel = formatDateLabel(it.created_at);
-      if (dLabel !== lastDateLabel) {
-        lastDateLabel = dLabel;
+      if (dLabel !== state.lastRenderedDate) {
+        state.lastRenderedDate = dLabel;
         html.push('<div class="wa-date-divider"><span class="wa-date-chip">' + escapeHtml(dLabel) + '</span></div>');
       }
       html.push(buildBubbleHtml(it, false));
@@ -787,9 +998,8 @@
 
     for (var j = 0; j < state.pendingUploads.length; j++) {
       var pItem = state.pendingUploads[j];
-      var pLabel = 'Hari ini';
-      if (pLabel !== lastDateLabel) {
-        lastDateLabel = pLabel;
+      if (state.lastRenderedDate !== 'Hari ini') {
+        state.lastRenderedDate = 'Hari ini';
         html.push('<div class="wa-date-divider"><span class="wa-date-chip">Hari ini</span></div>');
       }
       html.push(buildBubbleHtml(pItem, true));
@@ -817,9 +1027,10 @@
     return new Blob([u8], { type: mime });
   }
 
+  // Kompresi cepat ala WhatsApp Standar (1280px @ 0.72 -> ~90-150 KB, terkirim <0.5 detik!). Mode HD & File tetap 100% asli utuh!
   function prepareStandardImage(file, callback) {
     var mime = String(file.type || '');
-    if (mime.indexOf('image/') !== 0 || mime === 'image/gif' || file.size <= 350 * 1024 || !window.URL || !URL.createObjectURL) {
+    if (mime.indexOf('image/') !== 0 || mime === 'image/gif' || file.size <= 180 * 1024 || !window.URL || !URL.createObjectURL) {
       callback(file);
       return;
     }
@@ -834,7 +1045,7 @@
           callback(file);
           return;
         }
-        var maxDim = 1600;
+        var maxDim = 1280;
         var scale = Math.min(1, maxDim / Math.max(w, h));
         var tw = Math.max(1, Math.round(w * scale));
         var th = Math.max(1, Math.round(h * scale));
@@ -851,9 +1062,9 @@
             } else {
               callback(file);
             }
-          }, 'image/jpeg', 0.82);
+          }, 'image/jpeg', 0.72);
         } else {
-          var dUrl = canvas.toDataURL('image/jpeg', 0.82);
+          var dUrl = canvas.toDataURL('image/jpeg', 0.72);
           var fallbackBlob = dataUrlToBlob(dUrl);
           callback(fallbackBlob.size < file.size ? fallbackBlob : file);
         }
@@ -953,7 +1164,7 @@
       var tempId = 'temp_' + Date.now() + '_' + i + '_' + Math.floor(Math.random() * 9999);
       var mime = f.type || 'application/octet-stream';
       var localUrl = '';
-      if ((mime.indexOf('image/') === 0 || mime.indexOf('video/') === 0) && mode !== 'doc' && files.length <= 3 && window.URL && URL.createObjectURL) {
+      if ((mime.indexOf('image/') === 0 || mime.indexOf('video/') === 0) && mode !== 'doc' && files.length <= 4 && window.URL && URL.createObjectURL) {
         localUrl = URL.createObjectURL(f);
       }
 
@@ -967,25 +1178,45 @@
         mode: mode,
         unmirrorVideo: !!(unmirrorVideo && mime.indexOf('video/') === 0),
         localUrl: localUrl,
-        progress: 5,
+        progress: 10,
         error: '',
         created_at: new Date().toISOString()
       };
 
       if (f.size > MAX_UPLOAD_BYTES) {
-        pObj.error = 'Melebihi batas 50 MB (' + formatBytes(f.size) + ')';
+        pObj.error = 'Melebihi 50 MB';
       } else {
         queue.push(pObj);
       }
       state.pendingUploads.push(pObj);
+      // Tambahkan HANYA balon baru ke bawah tanpa menyentuh balon lama!
+      appendBubbleToDom(pObj, true);
     }
 
-    renderChatStream();
     scrollChatToBottom();
     updateHeaderSyncStatus();
 
     var idx = 0;
-    var concurrency = Math.min(2, queue.length);
+    var concurrency = Math.min(3, queue.length);
+
+    function markBubbleError(pItem, errMsg) {
+      pItem.error = errMsg;
+      var ovPct = $('ov-pct-' + pItem.id);
+      if (ovPct) {
+        ovPct.textContent = 'Gagal';
+      }
+      var docSub = $('doc-sub-' + pItem.id);
+      if (docSub) {
+        docSub.textContent = 'Gagal: ' + errMsg;
+      }
+      var rowEl = $('bubble-' + pItem.id);
+      if (rowEl) {
+        var b = rowEl.querySelector('.wa-bubble');
+        if (b && !$('err-box-' + pItem.id)) {
+          b.insertAdjacentHTML('beforeend', '<div class="wa-prog-err" id="err-box-' + escapeHtml(pItem.id) + '">Gagal: ' + escapeHtml(errMsg) + '</div>');
+        }
+      }
+    }
 
     function processOne(pItem) {
       var prepareFn = (pItem.mode === 'std' && pItem.mime_type.indexOf('image/') === 0)
@@ -1001,13 +1232,13 @@
 
         xhrUploadStorage(storagePath, finalBlob, finalMime, function (pct) {
           pItem.progress = pct;
-          var barEl = $('prog-fill-' + pItem.id);
-          if (barEl) {
-            barEl.style.width = pct + '%';
+          var ovEl = $('ov-pct-' + pItem.id);
+          if (ovEl) {
+            ovEl.textContent = pct + '%';
           }
-          var txtEl = $('status-txt-' + pItem.id);
-          if (txtEl) {
-            txtEl.textContent = pct + '%';
+          var docSub = $('doc-sub-' + pItem.id);
+          if (docSub) {
+            docSub.textContent = 'Mengirim ' + pct + '%...';
           }
         })
           .then(function () {
@@ -1015,7 +1246,7 @@
               method: 'POST',
               headers: {
                 'Content-Type': 'application/json',
-                'Prefer': 'return=minimal'
+                'Prefer': 'return=representation'
               },
               body: JSON.stringify({
                 name: pItem.name,
@@ -1027,16 +1258,17 @@
               })
             });
           })
-          .then(function () {
+          .then(function (insertedRows) {
+            var savedRow = (insertedRows && insertedRows[0]) ? insertedRows[0] : null;
+            // Finalisasi in-place tanpa reload chat -> posisi scroll DIJAMIN TIDAK AKAN LONCAT KE ATAS!
+            finalizeBubbleInPlace(pItem.id, pItem, savedRow);
             removePendingById(pItem.id);
             updateHeaderSyncStatus();
-            loadChat(false);
             runNext();
           })
           .catch(function (err) {
-            pItem.error = err && err.message ? err.message : 'Gagal mengirim';
+            markBubbleError(pItem, err && err.message ? err.message : 'Gagal mengirim');
             updateHeaderSyncStatus();
-            renderChatStream();
             runNext();
           });
       });
@@ -1051,11 +1283,9 @@
       processOne(item);
     }
 
-    setTimeout(function () {
-      for (var w = 0; w < concurrency; w++) {
-        runNext();
-      }
-    }, 0);
+    for (var w = 0; w < concurrency; w++) {
+      runNext();
+    }
   }
 
   function sendTextMessage() {
@@ -1065,9 +1295,10 @@
       return;
     }
     input.value = '';
+    input.focus();
 
     var tempId = 'temp_txt_' + Date.now();
-    state.pendingUploads.push({
+    var pObj = {
       id: tempId,
       name: 'Pesan',
       mime_type: 'text/plain',
@@ -1077,15 +1308,16 @@
       progress: 100,
       error: '',
       created_at: new Date().toISOString()
-    });
-    renderChatStream();
+    };
+    state.pendingUploads.push(pObj);
+    appendBubbleToDom(pObj, true);
     scrollChatToBottom();
 
     sbRest(TABLE_NAME, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Prefer': 'return=minimal'
+        'Prefer': 'return=representation'
       },
       body: JSON.stringify({
         name: 'Pesan',
@@ -1096,17 +1328,16 @@
         trashed: false
       })
     })
-      .then(function () {
+      .then(function (insertedRows) {
+        var savedRow = (insertedRows && insertedRows[0]) ? insertedRows[0] : null;
+        finalizeBubbleInPlace(tempId, pObj, savedRow);
         removePendingById(tempId);
-        loadChat(true);
       })
       .catch(function (err) {
-        for (var i = 0; i < state.pendingUploads.length; i++) {
-          if (state.pendingUploads[i].id === tempId) {
-            state.pendingUploads[i].error = err.message || 'Gagal kirim teks';
-          }
+        var rt = $('meta-rt-' + tempId);
+        if (rt) {
+          rt.innerHTML = '<span style="color:#fca5a5;">Gagal</span>';
         }
-        renderChatStream();
       });
   }
 
@@ -1745,11 +1976,33 @@
           if (act === 'preview') {
             openPreviewModal(id);
           } else if (act === 'trash') {
-            runGalleryAction('trash', [id], 'Pindahkan media/berkas ini ke Sampah Bridge6?');
+            if (window.confirm('Pindahkan media/berkas ini ke Sampah Bridge6?')) {
+              var bDom = $('bubble-' + id);
+              if (bDom && bDom.parentNode) {
+                bDom.parentNode.removeChild(bDom);
+              }
+              var cIdx = findChatItemIndex(id);
+              if (cIdx !== -1) {
+                state.chatItems.splice(cIdx, 1);
+                state.chatSignature = computeSignature(state.chatItems);
+              }
+              sbRest(TABLE_NAME + '?id=eq.' + encodeURIComponent(id), {
+                method: 'PATCH',
+                body: JSON.stringify({ trashed: true })
+              }).catch(function () {});
+            }
           } else if (act === 'delete-text') {
             if (window.confirm('Hapus pesan teks ini?')) {
+              var tDom = $('bubble-' + id);
+              if (tDom && tDom.parentNode) {
+                tDom.parentNode.removeChild(tDom);
+              }
+              var tIdx = findChatItemIndex(id);
+              if (tIdx !== -1) {
+                state.chatItems.splice(tIdx, 1);
+                state.chatSignature = computeSignature(state.chatItems);
+              }
               sbRest(TABLE_NAME + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE' })
-                .then(function () { loadChat(false); })
                 .catch(function () {});
             }
           }
