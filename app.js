@@ -508,13 +508,22 @@
     state.camChunks = [];
     var recorder;
     try {
-      recorder = new MediaRecorder(state.camStream, { mimeType: recMime });
-    } catch (e1) {
+      // Bitrate tinggi 8 Mbps agar kualitas rekaman video jernih & tajam setara kamera asli
+      recorder = new MediaRecorder(state.camStream, {
+        mimeType: recMime,
+        videoBitsPerSecond: 8000000,
+        audioBitsPerSecond: 128000
+      });
+    } catch (e0) {
       try {
-        recorder = new MediaRecorder(state.camStream);
-      } catch (e2) {
-        triggerNativeCameraFallback(state.camFacing, 'video');
-        return;
+        recorder = new MediaRecorder(state.camStream, { mimeType: recMime });
+      } catch (e1) {
+        try {
+          recorder = new MediaRecorder(state.camStream);
+        } catch (e2) {
+          triggerNativeCameraFallback(state.camFacing, 'video');
+          return;
+        }
       }
     }
 
@@ -797,7 +806,7 @@
 
     var uploadOverlay = '';
     if (isPending) {
-      var ovText = item.error ? ('! ' + escapeHtml(item.error)) : ((Number(item.progress) || 5) + '%');
+      var ovText = item.error ? ('! ' + escapeHtml(item.error)) : (isVid ? 'Mengirim...' : ((Number(item.progress) || 10) + '%'));
       uploadOverlay =
         '<div class="wa-upload-overlay" id="ov-wrap-' + id + '">' +
           '<span class="wa-upload-pill" id="ov-pct-' + id + '">' + ovText + '</span>' +
@@ -927,11 +936,14 @@
       docDl.parentNode.replaceChild(aTag, docDl);
     }
 
-    // Jika gambar memakai blob URL lokal, preload URL publik di belakang layar sebelum menukar src agar 0 kedip & memori bersih
+    // Jika gambar memakai blob URL lokal, preload URL publik di belakang layar sebelum menukar src agar 0 kedip & memori bersih.
+    // Untuk VIDEO, pertahankan blob URL lokal agar pemutaran 100% instan tanpa buffering ulang & kualitas utuh!
     var mediaEl = $('media-el-' + tempId);
     if (mediaEl) {
       mediaEl.removeAttribute('id');
-      if (mediaEl.tagName === 'IMG' && pItem.localUrl && isSafeHttpsUrl(publicUrl)) {
+      if (mediaEl.tagName === 'VIDEO' && pItem.localUrl) {
+        pItem.keepLocalUrl = true;
+      } else if (mediaEl.tagName === 'IMG' && pItem.localUrl && isSafeHttpsUrl(publicUrl)) {
         var oldBlobUrl = pItem.localUrl;
         pItem.localUrl = '';
         var preImg = new Image();
@@ -1126,7 +1138,7 @@
     for (var i = 0; i < state.pendingUploads.length; i++) {
       if (state.pendingUploads[i].id !== tempId) {
         next.push(state.pendingUploads[i]);
-      } else if (state.pendingUploads[i].localUrl) {
+      } else if (state.pendingUploads[i].localUrl && !state.pendingUploads[i].keepLocalUrl) {
         try {
           URL.revokeObjectURL(state.pendingUploads[i].localUrl);
         } catch (e) {}
@@ -1141,16 +1153,36 @@
       return;
     }
     var activePending = 0;
+    var sumPct = 0;
     for (var i = 0; i < state.pendingUploads.length; i++) {
       if (!state.pendingUploads[i].error) {
         activePending++;
+        sumPct += Number(state.pendingUploads[i].progress) || 0;
       }
     }
     if (activePending > 0) {
-      sub.textContent = 'Mengirim ' + activePending + ' berkas di latar belakang...';
+      var avg = Math.round(sumPct / activePending);
+      sub.textContent = 'Sinkronisasi cloud ' + avg + '% (' + activePending + ' berkas)...';
     } else {
       sub.textContent = 'Foto \u2022 Video \u2022 HD \u2022 File';
     }
+  }
+
+  function scheduleOneSecondInstantSendUi(pObj) {
+    setTimeout(function () {
+      if (pObj.error) {
+        return;
+      }
+      // Hilangkan loading overlay tepat dalam ~1 detik agar video/media langsung bebas diputar & bercentang terkirim!
+      var ov = $('ov-wrap-' + pObj.id);
+      if (ov && ov.parentNode) {
+        ov.parentNode.removeChild(ov);
+      }
+      var rt = $('meta-rt-' + pObj.id);
+      if (rt) {
+        rt.innerHTML = '<span>' + escapeHtml(formatTime(pObj.created_at)) + '</span><span class="wa-ticks">&#10003;&#10003;</span>';
+      }
+    }, 900);
   }
 
   function enqueueFilesToChat(files, mode, captionText, unmirrorVideo) {
@@ -1163,10 +1195,14 @@
       var f = files[i];
       var tempId = 'temp_' + Date.now() + '_' + i + '_' + Math.floor(Math.random() * 9999);
       var mime = f.type || 'application/octet-stream';
+      var isVid = mime.indexOf('video/') === 0;
       var localUrl = '';
-      if ((mime.indexOf('image/') === 0 || mime.indexOf('video/') === 0) && mode !== 'doc' && files.length <= 4 && window.URL && URL.createObjectURL) {
+      if ((mime.indexOf('image/') === 0 || isVid) && mode !== 'doc' && (isVid || files.length <= 4) && window.URL && URL.createObjectURL) {
         localUrl = URL.createObjectURL(f);
       }
+
+      // Kualitas video SELALU 100% asli sesuai yang dikirim (tidak pernah dikompres ulang)
+      var effectiveMode = (isVid && mode === 'std') ? 'hd' : mode;
 
       var pObj = {
         id: tempId,
@@ -1175,9 +1211,10 @@
         mime_type: mime,
         size: f.size,
         caption: i === 0 ? (captionText || '') : '',
-        mode: mode,
-        unmirrorVideo: !!(unmirrorVideo && mime.indexOf('video/') === 0),
+        mode: effectiveMode,
+        unmirrorVideo: !!(unmirrorVideo && isVid),
         localUrl: localUrl,
+        keepLocalUrl: false,
         progress: 10,
         error: '',
         created_at: new Date().toISOString()
@@ -1189,8 +1226,12 @@
         queue.push(pObj);
       }
       state.pendingUploads.push(pObj);
-      // Tambahkan HANYA balon baru ke bawah tanpa menyentuh balon lama!
       appendBubbleToDom(pObj, true);
+
+      // Untuk video (dan media aktif), tampilkan loading ~1 detik lalu langsung tampil terkirim & siap diputar
+      if (!pObj.error && isVid) {
+        scheduleOneSecondInstantSendUi(pObj);
+      }
     }
 
     scrollChatToBottom();
@@ -1232,6 +1273,7 @@
 
         xhrUploadStorage(storagePath, finalBlob, finalMime, function (pct) {
           pItem.progress = pct;
+          updateHeaderSyncStatus();
           var ovEl = $('ov-pct-' + pItem.id);
           if (ovEl) {
             ovEl.textContent = pct + '%';
@@ -2132,6 +2174,15 @@
           '2. Pilih <strong>Instal aplikasi</strong> atau <strong>Tambahkan ke Layar utama</strong>.';
       }
       $('install-modal').className = 'modal';
+    });
+    window.addEventListener('beforeunload', function (e) {
+      for (var i = 0; i < state.pendingUploads.length; i++) {
+        if (!state.pendingUploads[i].error) {
+          var msg = 'Video/berkas masih disinkronkan ke cloud. Tunggu sebentar agar tidak terputus.';
+          e.returnValue = msg;
+          return msg;
+        }
+      }
     });
   }
 
