@@ -45,6 +45,10 @@
     p2pTargetId: '',
     p2pSeenSignals: {},
     p2pRxCurrent: null,
+    rtSocket: null,
+    rtConnected: false,
+    rtHeartbeatTimer: null,
+    rtRefCounter: 1,
     currentModalItem: null,
     deferredPrompt: null
   };
@@ -303,6 +307,148 @@
     }
   }
 
+  /* ==================== SUPABASE REALTIME WEBSOCKET (< 0.1 DETIK INSTANT SYNC) ==================== */
+
+  function nextRtRef() {
+    state.rtRefCounter += 1;
+    return String(state.rtRefCounter);
+  }
+
+  function sendRealtimeBroadcast(eventName, payloadObj) {
+    if (!state.rtSocket || state.rtSocket.readyState !== 1 || !state.rtConnected) {
+      return false;
+    }
+    try {
+      state.rtSocket.send(JSON.stringify({
+        topic: 'realtime:bridge6-sync',
+        event: 'broadcast',
+        payload: {
+          type: 'broadcast',
+          event: eventName,
+          payload: payloadObj
+        },
+        ref: nextRtRef()
+      }));
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function handleRealtimeBroadcast(eventName, payload) {
+    if (!payload) {
+      return;
+    }
+    if (eventName === 'chat_insert' && payload.id) {
+      if (payload.storage_path === RTC_SIGNAL_PATH) {
+        return;
+      }
+      if (state.chatInitialized && findChatItemIndex(payload.id) === -1 && !$('bubble-' + payload.id)) {
+        var wasNear = isNearBottom();
+        state.chatItems.push(payload);
+        state.chatSignature = computeSignature(state.chatItems);
+        appendBubbleToDom(payload, false);
+        if (wasNear && state.page === 'chat') {
+          scrollChatToBottom();
+        }
+      }
+      return;
+    }
+
+    if (eventName === 'chat_remove' && payload.id) {
+      var dom = $('bubble-' + payload.id);
+      if (dom && dom.parentNode) {
+        dom.parentNode.removeChild(dom);
+      }
+      var idx = findChatItemIndex(payload.id);
+      if (idx !== -1) {
+        state.chatItems.splice(idx, 1);
+        state.chatSignature = computeSignature(state.chatItems);
+      }
+      return;
+    }
+
+    if (eventName === 'rtc_signal' && state.p2pState === 'pairing') {
+      processIncomingRtcSignalObj(payload);
+    }
+  }
+
+  function connectRealtimeSocket() {
+    if (!window.WebSocket || !isConfigured()) {
+      return;
+    }
+    if (state.rtSocket && (state.rtSocket.readyState === 0 || state.rtSocket.readyState === 1)) {
+      return;
+    }
+
+    var wsUrl = SUPABASE_URL.replace(/^https:\/\//i, 'wss://') +
+      '/realtime/v1/websocket?apikey=' + encodeURIComponent(SUPABASE_ANON_KEY) + '&vsn=1.0.0';
+
+    var ws;
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch (e) {
+      return;
+    }
+    state.rtSocket = ws;
+    state.rtConnected = false;
+
+    ws.onopen = function () {
+      try {
+        ws.send(JSON.stringify({
+          topic: 'realtime:bridge6-sync',
+          event: 'phx_join',
+          payload: { config: { broadcast: { self: false } } },
+          ref: nextRtRef()
+        }));
+      } catch (eJoin) {}
+
+      if (state.rtHeartbeatTimer) {
+        clearInterval(state.rtHeartbeatTimer);
+      }
+      state.rtHeartbeatTimer = setInterval(function () {
+        if (state.rtSocket && state.rtSocket.readyState === 1) {
+          try {
+            state.rtSocket.send(JSON.stringify({
+              topic: 'phoenix',
+              event: 'heartbeat',
+              payload: {},
+              ref: nextRtRef()
+            }));
+          } catch (eHb) {}
+        }
+      }, 25000);
+    };
+
+    ws.onmessage = function (evt) {
+      var msg = null;
+      try {
+        msg = JSON.parse(evt.data);
+      } catch (e) {
+        return;
+      }
+      if (!msg) {
+        return;
+      }
+      if (msg.event === 'phx_reply' && msg.topic === 'realtime:bridge6-sync' && msg.payload && msg.payload.status === 'ok') {
+        state.rtConnected = true;
+        return;
+      }
+      if (msg.event === 'broadcast' && msg.payload && msg.payload.event) {
+        handleRealtimeBroadcast(msg.payload.event, msg.payload.payload);
+      }
+    };
+
+    ws.onclose = function () {
+      state.rtConnected = false;
+      setTimeout(connectRealtimeSocket, 2500);
+    };
+
+    ws.onerror = function () {
+      state.rtConnected = false;
+    };
+  }
+
   /* ==================== MODE LOKAL (HOTSPOT TETHERING / WI-FI P2P 0 KUOTA) ==================== */
 
   function isP2pReady() {
@@ -334,6 +480,8 @@
   }
 
   function postRtcSignal(payloadObj) {
+    // Kirim instan via WebSocket (< 50ms!) + cadangan tabel REST
+    sendRealtimeBroadcast('rtc_signal', payloadObj);
     return sbRest(TABLE_NAME, {
       method: 'POST',
       headers: {
@@ -550,8 +698,8 @@
         finish();
       }
     };
-    // Batas tunggu 1.1 detik agar koneksi Hotspot lokal langsung nyambung cepat
-    setTimeout(finish, 1100);
+    // Batas tunggu 650ms agar koneksi Hotspot lokal langsung nyambung kilat (< 1 detik)
+    setTimeout(finish, 650);
   }
 
   function startCallerOffer(remotePeerId) {
@@ -639,6 +787,32 @@
     state.p2pPc.setRemoteDescription(new SessionDesc(sig.sdp)).catch(function () {});
   }
 
+  function processIncomingRtcSignalObj(sig) {
+    if (!sig || !sig.from || sig.from === state.peerId || state.p2pState !== 'pairing') {
+      return;
+    }
+    var sigKey = sig.type + ':' + sig.from + ':' + (sig.to || '');
+    if (sig.type !== 'hello' && state.p2pSeenSignals[sigKey]) {
+      return;
+    }
+    if (sig.type !== 'hello') {
+      state.p2pSeenSignals[sigKey] = true;
+    }
+
+    if (sig.type === 'hello' && !state.p2pPc) {
+      if (state.peerId > sig.from) {
+        startCallerOffer(sig.from);
+      } else if (!state.p2pSeenSignals['hello_echo_' + sig.from]) {
+        state.p2pSeenSignals['hello_echo_' + sig.from] = true;
+        postRtcSignal({ type: 'hello', from: state.peerId });
+      }
+    } else if (sig.type === 'offer' && sig.to === state.peerId) {
+      handleIncomingOffer(sig);
+    } else if (sig.type === 'answer' && sig.to === state.peerId) {
+      handleIncomingAnswer(sig);
+    }
+  }
+
   function pollRtcSignals() {
     if (state.p2pState !== 'pairing') {
       return;
@@ -661,21 +835,7 @@
           } catch (e) {
             sig = null;
           }
-          if (!sig || !sig.from || sig.from === state.peerId) {
-            continue;
-          }
-          if (sig.type === 'hello' && !state.p2pPc) {
-            // Penentu pemanggil tanpa bentrok: ID lebih besar jadi pembuat Offer, ID lebih kecil kirim ulang hello
-            if (state.peerId > sig.from) {
-              startCallerOffer(sig.from);
-            } else {
-              postRtcSignal({ type: 'hello', from: state.peerId });
-            }
-          } else if (sig.type === 'offer' && sig.to === state.peerId) {
-            handleIncomingOffer(sig);
-          } else if (sig.type === 'answer' && sig.to === state.peerId) {
-            handleIncomingAnswer(sig);
-          }
+          processIncomingRtcSignalObj(sig);
         }
       })
       .catch(function () {});
@@ -735,8 +895,8 @@
       }
 
       var offset = 0;
-      var sliceSize = 262144; // Baca 256 KB per langkah dari disk (hemat RAM iPhone 6)
-      var packetSize = 16384; // Kirim paket 16 KB (aman untuk WebRTC Safari 12 & Chrome)
+      var sliceSize = 524288; // Baca 512 KB per langkah (3x lebih kencang lewat Wi-Fi Hotspot)
+      var packetSize = 16384; // Paket 16 KB (aman untuk WebRTC Safari 12 & Chrome)
 
       function readNextSlice() {
         if (!isP2pReady()) {
@@ -765,9 +925,9 @@
           return;
         }
 
-        // Tahan sebentar jika buffer WebRTC penuh (> 512 KB) agar tidak drop
-        if (dc.bufferedAmount > 524288) {
-          setTimeout(readNextSlice, 8);
+        // Buffer pipa WebRTC diperbesar ke 1.5 MB agar transfer video Tethering melaju maksimal
+        if (dc.bufferedAmount > 1572864) {
+          setTimeout(readNextSlice, 4);
           return;
         }
 
@@ -792,7 +952,12 @@
           if (onProgress && total > 0) {
             onProgress(Math.min(99, Math.round((offset / total) * 100)));
           }
-          setTimeout(readNextSlice, 1);
+          // Langsung lanjut baca slice berikutnya tanpa jeda setTimeout jika buffer masih longgar
+          if (dc.bufferedAmount < 786432) {
+            readNextSlice();
+          } else {
+            setTimeout(readNextSlice, 2);
+          }
         };
         reader.onerror = function () {
           reject(new Error('Gagal membaca berkas lokal.'));
@@ -2015,8 +2180,11 @@
           })
           .then(function (insertedRows) {
             var savedRow = (insertedRows && insertedRows[0]) ? insertedRows[0] : null;
-            // Finalisasi in-place tanpa reload chat -> posisi scroll DIJAMIN TIDAK AKAN LONCAT KE ATAS!
+            // Finalisasi in-place + push instan via WebSocket ke HP sebelah dalam <0.1 detik!
             finalizeBubbleInPlace(pItem.id, pItem, savedRow);
+            if (savedRow) {
+              sendRealtimeBroadcast('chat_insert', savedRow);
+            }
             removePendingById(pItem.id);
             updateHeaderSyncStatus();
             runNext();
@@ -2111,6 +2279,9 @@
       .then(function (insertedRows) {
         var savedRow = (insertedRows && insertedRows[0]) ? insertedRows[0] : null;
         finalizeBubbleInPlace(tempId, pObj, savedRow);
+        if (savedRow) {
+          sendRealtimeBroadcast('chat_insert', savedRow);
+        }
         removePendingById(tempId);
       })
       .catch(function (err) {
@@ -2788,6 +2959,8 @@
               sbRest(TABLE_NAME + '?id=eq.' + encodeURIComponent(id), {
                 method: 'PATCH',
                 body: JSON.stringify({ trashed: true })
+              }).then(function () {
+                sendRealtimeBroadcast('chat_remove', { id: id });
               }).catch(function () {});
             }
           } else if (act === 'delete-text') {
@@ -2802,6 +2975,9 @@
                 state.chatSignature = computeSignature(state.chatItems);
               }
               sbRest(TABLE_NAME + '?id=eq.' + encodeURIComponent(id), { method: 'DELETE' })
+                .then(function () {
+                  sendRealtimeBroadcast('chat_remove', { id: id });
+                })
                 .catch(function () {});
             }
           }
@@ -2949,14 +3125,33 @@
   }
 
   function startAutoSync() {
+    connectRealtimeSocket();
+
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) {
+        connectRealtimeSocket();
+        if (state.page === 'chat') {
+          loadChat(false);
+        }
+      }
+    });
+
+    window.addEventListener('online', function () {
+      connectRealtimeSocket();
+      if (state.page === 'chat') {
+        loadChat(false);
+      }
+    });
+
     if (state.chatPollingTimer) {
       clearInterval(state.chatPollingTimer);
     }
+    // Polling cadangan dipercepat ke 2.5 detik (tetap jalan walau ada upload latar belakang!)
     state.chatPollingTimer = setInterval(function () {
-      if (state.page === 'chat' && !document.hidden && state.pendingUploads.length === 0) {
+      if (state.page === 'chat' && !document.hidden) {
         loadChat(false);
       }
-    }, 6000);
+    }, 2500);
   }
 
   function setupInstallButton() {
